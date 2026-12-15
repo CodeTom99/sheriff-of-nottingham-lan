@@ -1,0 +1,47 @@
+# Local-only tools, builds, caches and logs (not part of the repository)
+/dist/
+/tools/godot/
+/tools/portable-tools/
+/tools/godot-cpp-*/
+/tools/screenshots/
+/tools/net-test/
+/tools/perf-test/
+/tools/soak-test*/
+/tools/ui-e2e-test/
+/tools/voice-net-test/
+/tools/*.log
+/tools/*.err
+/tools/*.html
+/tools/*.txt
+/tools/*.json
+/tools/*.zip
+/tools/*.py
+/tools/art/_backup*
+/tools/art/_preview/
+/.ptc-repl-*.js
+__pycache__/
+*.pyc
+
+# Godot local cache: keep only the files needed to register the GDExtension
+/game/.godot/*
+!/game/.godot/.gdignore
+!/game/.godot/extension_list.cfg
+
+# Native linker byproducts and build outputs
+/game/bin/windows/*.lib
+/game/bin/windows/*.exp
+/game/bin/windows/~*
+/native/.sconsign.dblite
+/native/bin/
+/native/src/*.obj
+/native/tests/*.exe
+/native/godot-cpp/bin/
+/native/godot-cpp/gen/
+/native/godot-cpp/msvc_capture.log
+
+# Keep the vendored godot-cpp small: only the API version this project builds against
+/native/godot-cpp/gdextension/extension_api-4-3.json
+/native/godot-cpp/gdextension/extension_api-4-4.json
+/native/godot-cpp/gdextension/extension_api-4-5.json
+/native/godot-cpp/gdextension/extension_api-4-6.json
+/native/godot-cpp/gdextension/extension_api-4-7.json

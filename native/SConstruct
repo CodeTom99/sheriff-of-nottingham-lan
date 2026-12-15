@@ -1,0 +1,40 @@
+#!/usr/bin/env python
+import os
+import sys
+
+
+libname = "ndh_native"
+projectdir = os.path.abspath("../game")
+
+localEnv = Environment(tools=["default"], PLATFORM="")
+
+customs = ["custom.py"]
+customs = [os.path.abspath(path) for path in customs]
+
+opts = Variables(customs, ARGUMENTS)
+opts.Update(localEnv)
+Help(opts.GenerateHelpText(localEnv))
+
+env = localEnv.Clone()
+
+if not (os.path.isdir("godot-cpp") and os.listdir("godot-cpp")):
+    print("godot-cpp is not available within this folder.")
+    sys.exit(1)
+
+# The Godot 4.8 API file is present in the vendored godot-cpp copy.
+env = SConscript("godot-cpp/SConstruct", {"api_version": "4.8", "env": env, "customs": customs})
+
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp")
+
+suffix = env["suffix"].replace(".dev", "").replace(".universal", "")
+lib_filename = "{}{}{}{}".format(env.subst("$SHLIBPREFIX"), libname, suffix, env.subst("$SHLIBSUFFIX"))
+
+library = env.SharedLibrary(
+    "bin/{}/{}".format(env["platform"], lib_filename),
+    source=sources,
+)
+
+copy = env.Install("{}/bin/{}/".format(projectdir, env["platform"]), library)
+
+Default(library, copy)

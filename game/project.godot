@@ -1,0 +1,36 @@
+; Engine configuration file.
+; Private LAN fan edition. Not for public distribution.
+
+config_version=5
+
+[application]
+
+config/name="诺丁汉警长 · 私人局域网版"
+run/main_scene="res://scenes/main_menu.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+boot_splash/bg_color=Color(0.07, 0.055, 0.04, 1)
+
+[autoload]
+
+Net="*res://scripts/net.gd"
+Voice="*res://scripts/voice.gd"
+DisplayOptions="*res://scripts/display_options.gd"
+
+[audio]
+
+driver/enable_input=true
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/size/window_width_override=1600
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.07, 0.055, 0.04, 1)
+textures/default_filters/use_nearest_mipmap_filter=false
