@@ -45,6 +45,10 @@ func _run() -> void:
 	var old_peer: int = int(net.peer_id_for_player(client_index))
 	var client_name := str(net.lobby_players[client_index].get("name", ""))
 	print("RECONNECT_HOST_LOBBY client_index=", client_index, " old_peer=", old_peer, " name=", client_name)
+	if not await _wait_until(func() -> bool: return net.all_humans_ready(), 10000):
+		print("RECONNECT_HOST_FAILED client did not ready up")
+		quit(1)
+		return
 	err = net.start_game()
 	if not err.is_empty():
 		print("RECONNECT_HOST_FAILED start: ", err)
@@ -76,6 +80,7 @@ func _run() -> void:
 		return
 	# Stay connected briefly so the client can confirm its restored view.
 	await create_timer(1.0).timeout
+	net.discard_saved_host_session()
 	net.leave_session()
 	await create_timer(0.4).timeout
 	quit(0)

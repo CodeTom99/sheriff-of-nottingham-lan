@@ -194,6 +194,7 @@ private:
 	bool use_royal_goods_ = false;
 	int hand_size_ = 6;
 	int remove_random_ = 0;
+	bool quick_game_ = false;
 
 	std::vector<int> draw_pile_;
 	std::array<std::vector<int>, 2> discard_piles_;

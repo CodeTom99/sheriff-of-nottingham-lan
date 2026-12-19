@@ -40,6 +40,26 @@ $script:PassCount = 0
 $script:FailCount = 0
 $script:StartedAt = Get-Date
 
+$configName = ""
+try {
+    $nameMatch = Select-String -Path (Join-Path $gameDir "project.godot") -Pattern '^config/name="(.+)"\s*$' | Select-Object -First 1
+    if ($nameMatch) { $configName = $nameMatch.Matches[0].Groups[1].Value }
+} catch { }
+$userDir = ""
+if (-not [string]::IsNullOrWhiteSpace($configName)) {
+    $userDir = Join-Path $env:APPDATA ("Godot\app_userdata\" + $configName)
+}
+
+function Clear-SessionArtifacts {
+    if ([string]::IsNullOrWhiteSpace($userDir)) { return }
+    foreach ($file in @("host_session.json", "host_session.json.tmp", "client_session.json", "client_session.json.tmp")) {
+        $path = Join-Path $userDir $file
+        if (Test-Path -LiteralPath $path) {
+            try { Remove-Item -LiteralPath $path -Force } catch { }
+        }
+    }
+}
+
 function Show-LogTail {
     param([string]$Path, [int]$Lines = 14)
     if (Test-Path -LiteralPath $Path) {
@@ -143,6 +163,15 @@ function Invoke-MultiProcessTest {
     $entries = @()
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     foreach ($spec in $Specs) {
+        if ($spec.ContainsKey("WaitFor")) {
+            $waitFor = [string]$spec.WaitFor
+            $waitDeadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $waitDeadline) {
+                $prior = @($entries | Where-Object { $_.Name -eq $waitFor })
+                if ($prior.Count -gt 0 -and $prior[0].Process.HasExited) { break }
+                Start-Sleep -Milliseconds 100
+            }
+        }
         if ($spec.DelayMs -gt 0) { Start-Sleep -Milliseconds $spec.DelayMs }
         $outPath = Join-Path $logDir ($Label + "-" + $spec.Name + ".out.log")
         $errPath = Join-Path $logDir ($Label + "-" + $spec.Name + ".err.log")
@@ -151,6 +180,7 @@ function Invoke-MultiProcessTest {
         $process = Start-Process -FilePath $GodotExe -ArgumentList $argList -WorkingDirectory $repoRoot `
             -RedirectStandardOutput $outPath -RedirectStandardError $errPath -PassThru -WindowStyle Hidden
         $entries += [pscustomobject]@{
+            Name = [string]$spec.Name
             Spec = $spec
             Process = $process
             OutPath = $outPath
@@ -197,26 +227,86 @@ function Invoke-MultiProcessTest {
     }
 }
 
+function Invoke-ChildSuite {
+    param(
+        [string]$Label,
+        [string]$ScriptPath,
+        [string]$RequiredMarker,
+        [int]$TimeoutSec = 240
+    )
+    $outPath = Join-Path $logDir ($Label + ".out.log")
+    $errPath = Join-Path $logDir ($Label + ".err.log")
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "powershell.exe"
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $ScriptPath + '" -GodotExe "' + $GodotExe + '"'
+    $psi.WorkingDirectory = $repoRoot
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $outTask = $process.StandardOutput.ReadToEndAsync()
+    $errTask = $process.StandardError.ReadToEndAsync()
+    $finished = $process.WaitForExit($TimeoutSec * 1000)
+    if (-not $finished) {
+        try { $process.Kill() } catch { }
+        $process.WaitForExit(3000) | Out-Null
+    }
+    $outText = ""
+    $errText = ""
+    try { $outText = $outTask.Result } catch { }
+    try { $errText = $errTask.Result } catch { }
+    [IO.File]::WriteAllText($outPath, $outText, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($errPath, $errText, (New-Object Text.UTF8Encoding($false)))
+    $sw.Stop()
+    $problems = @()
+    if (-not $finished) { $problems += "timeout after $TimeoutSec s" }
+    elseif ($process.ExitCode -ne 0) { $problems += "exit code $($process.ExitCode)" }
+    if ($RequiredMarker -and ($outText -notmatch [regex]::Escape($RequiredMarker))) {
+        $problems += "missing marker '$RequiredMarker'"
+    }
+    if (($outText + "`n" + $errText) -match "SCRIPT ERROR|Failed to load script|Parse Error:") {
+        $problems += "GDScript error in output"
+    }
+    if ($problems.Count -eq 0) {
+        $script:PassCount++
+        Write-Host ("[PASS] {0,-26} {1,5:N1}s" -f $Label, $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    } else {
+        $script:FailCount++
+        Write-Host ("[FAIL] {0,-26} {1}" -f $Label, ($problems -join "; ")) -ForegroundColor Red
+        Show-LogTail -Path $outPath -Lines 20
+        Show-LogTail -Path $errPath -Lines 8
+    }
+}
+
 Write-Host "Godot: $GodotExe"
 Write-Host "Logs:  $logDir"
 Write-Host "Repo:  $repoRoot"
 Write-Host ""
+Clear-SessionArtifacts
 
 # ---------------------------------------------------------------------------
 # 1. Single-process headless tests.
 # ---------------------------------------------------------------------------
 Invoke-SingleTest -Label "extension" -Script "test_extension" -RequiredMarker "start_game:" -TimeoutSec 60
 Invoke-SingleTest -Label "load_screens" -Script "test_load_screens" -RequiredMarker "LOADED res://scenes/game_table.tscn" -TimeoutSec 60
+Invoke-SingleTest -Label "main_menu_v12" -Script "test_main_menu_v12" -RequiredMarker "MAIN_MENU_V12_OK" -TimeoutSec 60
+Invoke-SingleTest -Label "resume_ui_v12" -Script "test_resume_ui_v12" -RequiredMarker "RESUME_UI_OK" -TimeoutSec 60
 Invoke-SingleTest -Label "ui_kit" -Script "test_ui_kit" -TimeoutSec 60
 Invoke-SingleTest -Label "rules_reference" -Script "test_rules_reference" -RequiredMarker "RULES_REF_OK" -TimeoutSec 60
+Invoke-SingleTest -Label "sfx" -Script "test_sfx" -RequiredMarker "SFX_TEST_OK" -TimeoutSec 60
+Invoke-SingleTest -Label "profile_store" -Script "test_profile_store" -RequiredMarker "PROFILE_TEST_OK" -TimeoutSec 90
+Invoke-SingleTest -Label "tutorial_overlay" -Script "test_tutorial_overlay" -RequiredMarker "TUTORIAL_TEST_OK" -TimeoutSec 60
+Invoke-SingleTest -Label "voice_settings" -Script "test_voice_settings" -RequiredMarker "VOICE_SETTINGS_OK" -TimeoutSec 90
 Invoke-SingleTest -Label "table_states" -Script "test_table_states" -RequiredMarker "DONE" -TimeoutSec 90
 Invoke-SingleTest -Label "table_interactions" -Script "test_table_interactions" -RequiredMarker "DONE" -TimeoutSec 90
 Invoke-SingleTest -Label "table_sheriff" -Script "test_table_sheriff" -TimeoutSec 90
 Invoke-SingleTest -Label "payment_modal" -Script "test_payment_modal" -RequiredMarker "DONE" -TimeoutSec 60
 Invoke-SingleTest -Label "table_royal" -Script "test_table_royal" -RequiredMarker "TABLE_ROYAL_OK" -TimeoutSec 90
 Invoke-SingleTest -Label "bot_brain" -Script "test_bot_brain" -RequiredMarker "BOT_BRAIN_TEST RESULT PASS" -TimeoutSec 180
-Invoke-SingleTest -Label "bot_selfplay_base" -Script "bot_selfplay" -Arguments "-- --players 3,4,5 --difficulty 0,1,2 --games 1 --seed-base 2026" -RequiredMarker "BOT_SELFPLAY RESULT PASS" -TimeoutSec 120
-Invoke-SingleTest -Label "bot_selfplay_royal" -Script "bot_selfplay" -Arguments "-- --players 3,4,5 --difficulty 0,1,2 --games 1 --seed-base 3026 --royal --hand-size 7 --remove-random 10" -RequiredMarker "BOT_SELFPLAY RESULT PASS" -TimeoutSec 120
+Invoke-SingleTest -Label "bot_selfplay_base" -Script "bot_selfplay" -Arguments "-- --players 3,4,5 --difficulty 0,1,2,3,4,5 --games 1 --seed-base 2026" -RequiredMarker "BOT_SELFPLAY RESULT PASS" -TimeoutSec 120
+Invoke-SingleTest -Label "bot_selfplay_royal" -Script "bot_selfplay" -Arguments "-- --players 3,4,5 --difficulty 0,1,2,3,4,5 --games 1 --seed-base 3026 --royal --hand-size 7 --remove-random 10" -RequiredMarker "BOT_SELFPLAY RESULT PASS" -TimeoutSec 120
 Invoke-SingleTest -Label "solo_game" -Script "test_solo_game" -RequiredMarker "SOLO_GAME_OK" -TimeoutSec 120
 Invoke-SingleTest -Label "lobby_bots_pause" -Script "test_lobby_bots" -RequiredMarker "LOBBY_BOTS_OK" -TimeoutSec 90
 Invoke-SingleTest -Label "timeout_auto" -Script "test_timeout_auto" -RequiredMarker "TIMEOUT_AUTO_OK" -TimeoutSec 60
@@ -238,6 +328,13 @@ if (-not $SkipE2E) {
         @{ Name = "host"; Script = "reconnect_host"; Marker = "RECONNECT_HOST_OK" },
         @{ Name = "client"; Script = "reconnect_client"; Marker = "RECONNECT_CLIENT_OK"; DelayMs = 1200 }
     )
+    Invoke-ChildSuite -Label "net_v12_room_resume" -ScriptPath (Join-Path $repoRoot "game\tests\run_net_v12_tests.ps1") `
+        -RequiredMarker "NET V1.2 TESTS PASSED" -TimeoutSec 300
+    Invoke-MultiProcessTest -Label "resume_ui_e2e" -TimeoutSec 80 -Specs @(
+        @{ Name = "host"; Script = "resume_host"; Marker = "RESUME_HOST_OK" },
+        @{ Name = "a"; Script = "resume_client_a"; Marker = "RESUME_CLIENT_A_OK"; DelayMs = 800 },
+        @{ Name = "b"; Script = "resume_ui_client"; Marker = "RESUME_UI_CLIENT_OK"; WaitFor = "a" }
+    )
     if (-not $SkipVoice) {
         Invoke-MultiProcessTest -Label "voice_relay_e2e" -TimeoutSec 60 -Specs @(
             @{ Name = "host"; Script = "voice_net_host"; Marker = "VOICE_HOST_OK=true" },
@@ -248,6 +345,7 @@ if (-not $SkipE2E) {
 }
 
 $elapsed = ((Get-Date) - $script:StartedAt).TotalSeconds
+Clear-SessionArtifacts
 Write-Host ""
 Write-Host "=================================================================="
 if ($script:FailCount -eq 0) {

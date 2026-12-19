@@ -9,14 +9,16 @@ extends SceneTree
 ## Usage (Godot 4.8):
 ##   & '.\tools\godot\Godot_v4.8-stable_win64.exe' --headless --path '.\game' `
 ##       --script 'res://tests/bot_selfplay.gd'
-##   ... -- --players 4 --difficulty 2 --games 3 --seed-base 500 --verbose
-##   ... -- --players 5 --difficulty 0,1,2 --royal
-##   ... -- --players 4 --seat-difficulties 0,1,2,1 --games 2
+##   ... -- --players 4 --difficulty 3 --games 3 --seed-base 500 --verbose
+##   ... -- --players 5 --difficulty 0,1,2,3,4,5 --royal
+##   ... -- --players 4 --seat-difficulties 0,1,2,3 --games 2
 ##
 ## Options (after `--`):
 ##   --players 3,4,5          seat counts to play                      (default 3,4,5)
-##   --difficulty 0,1,2       homogeneous difficulty list per table   (default 0,1,2)
-##   --seat-difficulties 0,1,2,1   explicit per-seat difficulty map (overrides --difficulty)
+##   --difficulty 0,1,2,3,4,5 homogeneous difficulty list per table   (default 0,1,2,3,4,5)
+##                              0=简单 easy, 1=普通 normal, 2=困难 hard,
+##                              3=大师 master, 4=赌徒 gambler, 5=老好人 good guy
+##   --seat-difficulties 0,1,2,3   explicit per-seat difficulty map (overrides --difficulty)
 ##   --games N                seeds per (players, difficulty) combo   (default 1)
 ##   --seed-base N            first config seed; seed = base + game   (default 2026)
 ##   --royal                  enable use_royal_goods (requires 15-type core)
@@ -27,8 +29,17 @@ extends SceneTree
 ##
 ## Exit code 0 = PASS, 1 = failure (bad args, missing extension, illegal action,
 ## stuck state, unreachable game_over, ...).
+##
+## Default run = 3 player counts x 6 difficulties x 1 seed = 18 base games.
+## Add `--royal --hand-size 7 --remove-random 10` for 18 Royal/7-card/remove-10
+## games.  The final `TIER` lines show each difficulty's observable personality:
+## average bag size, truth share of inspected bags, real-offer rate, accepted
+## bribe rate, average gold per real offer and average winning score.
 
 const Harness = preload("res://tests/bot_play_harness.gd")
+
+const TIER_LABELS := ["easy", "normal", "hard", "master", "gambler", "good_guy"]
+const TIER_NAMES_ZH := ["简单", "普通", "困难", "大师", "赌徒", "老好人"]
 
 
 func _initialize() -> void:
@@ -67,7 +78,7 @@ func _run() -> void:
 		return
 
 	var players_list := _int_list(_read_arg(args, "--players", "3,4,5"), "--players")
-	var difficulty_list := _int_list(_read_arg(args, "--difficulty", "0,1,2"), "--difficulty")
+	var difficulty_list := _int_list(_read_arg(args, "--difficulty", "0,1,2,3,4,5"), "--difficulty")
 	var seat_arg := _read_arg(args, "--seat-difficulties", "")
 	var seat_difficulties: Array = _int_list(seat_arg, "--seat-difficulties") if not seat_arg.is_empty() else []
 	var games := int(_read_arg(args, "--games", "1"))
@@ -85,6 +96,16 @@ func _run() -> void:
 		print("BOT_SELFPLAY FAIL: --difficulty cannot be empty.")
 		quit(1)
 		return
+	for raw_difficulty_check in difficulty_list:
+		if int(raw_difficulty_check) < 0 or int(raw_difficulty_check) > 5:
+			print("BOT_SELFPLAY FAIL: difficulty %d is outside 0..5." % int(raw_difficulty_check))
+			quit(1)
+			return
+	for raw_seat_check in seat_difficulties:
+		if int(raw_seat_check) < 0 or int(raw_seat_check) > 5:
+			print("BOT_SELFPLAY FAIL: seat difficulty %d is outside 0..5." % int(raw_seat_check))
+			quit(1)
+			return
 
 	var core = ClassDB.instantiate("NDHGameCore")
 	var catalog := Harness.parse_catalog(core)
@@ -128,6 +149,8 @@ func _run() -> void:
 	var fine_total := 0
 	var comp_total := 0
 	var debts_paid := 0
+	var gold_offered_total := 0
+	var tier_stats: Dictionary = {}
 
 	for raw_player_count in players_list:
 		var player_count := int(raw_player_count)
@@ -184,6 +207,7 @@ func _run() -> void:
 				fine_total += int(stats.get("fines", 0))
 				comp_total += int(stats.get("compensation", 0))
 				debts_paid += int(stats.get("debts_paid", 0))
+				gold_offered_total += int(stats.get("gold_offered", 0))
 
 				var outcome := "OK" if bool(result.get("ok", false)) else "FAIL"
 				var winner_text := "-"
@@ -198,6 +222,8 @@ func _run() -> void:
 						if row is Dictionary and int((row as Dictionary).get("rank", 0)) == 1:
 							top_total = int((row as Dictionary).get("total", 0))
 							break
+				if seat_difficulties.is_empty() and bool(result.get("ok", false)):
+					_accumulate_tier(tier_stats, str(mode["label"]), result, stats, top_total)
 				print("GAME %02d %s players=%d difficulty=%s seed=%d sheriff=%d steps=%d rounds=%d/%d winners=%s top_total=%d bags=%s inspect(T/L)=%d/%d bribes=%d offers=%d/%d elapsed=%dms" % [
 					total_games, outcome, player_count, str(mode["label"]), seed_value, starting_sheriff,
 					int(result.get("steps", 0)), int(result.get("rounds_played", 0)), int(result.get("total_rounds", 0)),
@@ -212,6 +238,9 @@ func _run() -> void:
 						int(stats.get("fines", 0)), int(stats.get("compensation", 0)),
 						int(stats.get("bribed_passes", 0)), int(stats.get("free_passes", 0)),
 						int(stats.get("debts_paid", 0))])
+					print("  offers: gold_offered=%d stand_goods_offered=%d bag_goods_promised=%d" % [
+						int(stats.get("gold_offered", 0)), int(stats.get("stand_goods_offered", 0)),
+						int(stats.get("bag_goods_promised", 0))])
 				if not bool(result.get("ok", false)):
 					print("  ERROR: %s" % str(result.get("error", "unknown")))
 
@@ -223,6 +252,8 @@ func _run() -> void:
 	print("BOT_SELFPLAY BAGS %s" % _format_counts(all_bags))
 	print("BOT_SELFPLAY OUTCOMES truthful_inspections=%d lies_found=%d bribed_passes=%d free_passes=%d offers=%d nonzero_offers=%d fines=%d compensation=%d debts_paid=%d" % [
 		inspect_truthful, inspect_lies, bribed_passes, free_passes, offers, nonzero_offers, fine_total, comp_total, debts_paid])
+	print("BOT_SELFPLAY OFFER_VALUE gold_offered=%d" % gold_offered_total)
+	_print_tier_stats(tier_stats)
 	if failed_games == 0 and passed_games == total_games:
 		print("BOT_SELFPLAY RESULT PASS")
 		quit(0)
@@ -236,6 +267,70 @@ func _merge_counts(target: Dictionary, source: Variant) -> void:
 		return
 	for raw_key in (source as Dictionary).keys():
 		target[raw_key] = int(target.get(raw_key, 0)) + int((source as Dictionary).get(raw_key, 0))
+
+
+func _accumulate_tier(tiers: Dictionary, tier_key: String, result: Dictionary, stats: Dictionary, top_total: int) -> void:
+	var entry: Dictionary = tiers.get(tier_key, {
+		"games": 0, "steps": 0, "top_total": 0, "bags": {},
+		"truthful": 0, "lies": 0, "bribed": 0, "free": 0,
+		"offers": 0, "nonzero": 0, "gold_offered": 0,
+		"stand_goods_offered": 0, "bag_goods_promised": 0, "debts_paid": 0,
+		"declared_truthful": 0, "declared_lies": 0,
+	})
+	entry["games"] = int(entry["games"]) + 1
+	entry["steps"] = int(entry["steps"]) + int(result.get("steps", 0))
+	entry["top_total"] = int(entry["top_total"]) + top_total
+	_merge_counts(entry["bags"], stats.get("bags_by_size", {}))
+	entry["truthful"] = int(entry["truthful"]) + int(stats.get("truthful_inspections", 0))
+	entry["lies"] = int(entry["lies"]) + int(stats.get("lies_found", 0))
+	entry["bribed"] = int(entry["bribed"]) + int(stats.get("bribed_passes", 0))
+	entry["free"] = int(entry["free"]) + int(stats.get("free_passes", 0))
+	entry["offers"] = int(entry["offers"]) + int(stats.get("offers", 0))
+	entry["nonzero"] = int(entry["nonzero"]) + int(stats.get("nonzero_offers", 0))
+	entry["gold_offered"] = int(entry["gold_offered"]) + int(stats.get("gold_offered", 0))
+	entry["stand_goods_offered"] = int(entry["stand_goods_offered"]) + int(stats.get("stand_goods_offered", 0))
+	entry["bag_goods_promised"] = int(entry["bag_goods_promised"]) + int(stats.get("bag_goods_promised", 0))
+	entry["debts_paid"] = int(entry["debts_paid"]) + int(stats.get("debts_paid", 0))
+	entry["declared_truthful"] = int(entry["declared_truthful"]) + int(stats.get("declared_truthful", 0))
+	entry["declared_lies"] = int(entry["declared_lies"]) + int(stats.get("declared_lies", 0))
+	tiers[tier_key] = entry
+
+
+func _print_tier_stats(tiers: Dictionary) -> void:
+	if tiers.is_empty():
+		return
+	var tier_keys: Array = tiers.keys()
+	tier_keys.sort_custom(func(a, b) -> bool: return int(a) < int(b))
+	for raw_key in tier_keys:
+		var key := str(raw_key)
+		var difficulty := int(key)
+		var entry: Dictionary = tiers[raw_key]
+		var bags: Dictionary = entry["bags"]
+		var bags_total := 0
+		var bag_size_sum := 0
+		for raw_size in bags.keys():
+			bags_total += int(bags[raw_size])
+			bag_size_sum += int(raw_size) * int(bags[raw_size])
+		var inspected := int(entry["truthful"]) + int(entry["lies"])
+		var truth_share_text := "n/a"
+		if inspected > 0:
+			truth_share_text = "%.2f" % (float(entry["truthful"]) / float(inspected))
+		var declarations := int(entry["declared_truthful"]) + int(entry["declared_lies"])
+		var honest_rate := float(entry["declared_truthful"]) / float(maxi(1, declarations))
+		var offer_rate := float(entry["nonzero"]) / float(maxi(1, bags_total))
+		var accepted_rate := float(entry["bribed"]) / float(maxi(1, bags_total))
+		var avg_bag := float(bag_size_sum) / float(maxi(1, bags_total))
+		var avg_top := float(entry["top_total"]) / float(maxi(1, int(entry["games"])))
+		var avg_gold := float(entry["gold_offered"]) / float(maxi(1, int(entry["nonzero"])))
+		var avg_gold_per_bag := float(entry["gold_offered"]) / float(maxi(1, bags_total))
+		var avg_promised := float(entry["bag_goods_promised"]) / float(maxi(1, int(entry["nonzero"])))
+		var label: String = str(TIER_LABELS[difficulty]) if difficulty >= 0 and difficulty < TIER_LABELS.size() else str(difficulty)
+		var name_zh: String = str(TIER_NAMES_ZH[difficulty]) if difficulty >= 0 and difficulty < TIER_NAMES_ZH.size() else "?"
+		print("BOT_SELFPLAY TIER difficulty=%d(%s/%s) games=%d avg_steps=%.1f bags_total=%d avg_bag=%.2f honest_rate=%.2f inspect_rate=%.2f truth_share=%s offer_rate=%.2f accepted_rate=%.2f avg_gold_per_offer=%.1f avg_gold_per_bag=%.1f avg_promised=%.1f avg_top=%.1f" % [
+			difficulty, label, name_zh, int(entry["games"]),
+			float(entry["steps"]) / float(maxi(1, int(entry["games"]))),
+			bags_total, avg_bag, honest_rate, float(inspected) / float(maxi(1, bags_total)), truth_share_text,
+			offer_rate, accepted_rate, avg_gold, avg_gold_per_bag, avg_promised, avg_top])
 
 
 func _format_counts(counts: Variant) -> String:

@@ -7,7 +7,10 @@ extends RefCounted
 ##   var brain := BotBrain.new(catalog["types"], difficulty, seed_value)
 ##   var action: Dictionary = brain.decide(view_for_me, my_seat_index)
 ##
-##   difficulty: 0 = 简单 (easy), 1 = 普通 (normal), 2 = 困难 (hard)
+##   difficulty: 0 = 简单 (easy), 1 = 普通 (normal), 2 = 困难 (hard),
+##               3 = 大师 (master), 4 = 赌徒 (gambler), 5 = 老好人 (good guy).
+##               Values outside 0..5 are clamped.  The 0..2 behaviour is kept
+##               compatible with v1.1; see DIFFICULTY_NAMES for UI labels.
 ##   card_defs : the `types` array from NDHEngine.get_catalog() (8 base types,
 ##               or 15 once Royal Goods are enabled).  Type count, legal flag,
 ##               value, penalty and count_as* fields are all read dynamically;
@@ -54,6 +57,21 @@ extends RefCounted
 ##               contraband, smarter declarations; Sheriff learns each seat's
 ##               lie rate from the public inspection log, reacts strongly to
 ##               real offers and picks the highest-EV unresolved bag first.
+##   master (3): like hard, but the merchant blends the Sheriff's observed
+##               inspection history into bag EV and pays just above the
+##               Sheriff's estimated inspect EV (history-aware, no overpaying);
+##               the Sheriff uses the public history harder (faster belief
+##               updates), discounts promises from caught liars and inspects
+##               high-declaration bags on marginal EV.
+##   gambler(4): high risk / high reward: loads 3-5 cards, hoards high-value
+##               contraband, overbids (gold first, generous bag promises and
+##               stand goods, often a full-count bluff), rarely reserves gold;
+##               as Sheriff opens bags on hunches (speculative inspections)
+##               and accepts large offers readily.
+##   good guy(5): mostly honest: picks the most plentiful legal good, loads
+##               up to 4 copies of it, correct declaration, only ~10-15%
+##               small white lies; rarely and modestly bribes; as Sheriff is
+##               trusting: rarely inspects and accepts reasonable offers.
 ##   All tiers: at most 5 market discards, 1-5 bag cards, declaration count is
 ##   always the real bag size, and every count array follows card_defs.size().
 ##
@@ -92,8 +110,16 @@ extends RefCounted
 const EASY := 0
 const NORMAL := 1
 const HARD := 2
+const MASTER := 3
+const GAMBLER := 4
+const GOOD_GUY := 5
+const MAX_DIFFICULTY := GOOD_GUY
+const DIFFICULTY_NAMES := ["简单", "普通", "困难", "大师", "赌徒", "老好人"]
 const MAX_BAG := 5
 const MAX_MARKET_DISCARD := 5
+
+# Base inspection probability used by a merchant's own risk model (per tier).
+const INSPECT_BASE := [0.24, 0.34, 0.42, 0.42, 0.24, 0.34]
 
 var card_defs: Array = []
 var difficulty: int = NORMAL
@@ -140,7 +166,7 @@ func _init(p_card_defs: Array, p_difficulty: int = NORMAL, p_seed_value: int = 0
 		card_defs = defs
 	else:
 		card_defs = []
-	difficulty = clampi(p_difficulty, EASY, HARD)
+	difficulty = clampi(p_difficulty, EASY, MAX_DIFFICULTY)
 	rng.seed = int(p_seed_value)
 	_read_card_defs()
 
@@ -451,7 +477,18 @@ func _decide_market(view: Dictionary, my_index: int, me: Dictionary) -> Dictiona
 		if piles.size() > 1 and piles[1] is Array:
 			pile1 = piles[1]
 
-	var max_take := 5 if difficulty == HARD else 3
+	var max_take := 3
+	var threshold := 2.0
+	if difficulty == HARD or difficulty == MASTER:
+		max_take = 5
+		threshold = 1.2
+	elif difficulty == GAMBLER:
+		# The gambler churns the market aggressively looking for big cards.
+		max_take = 5
+		threshold = 0.6
+	elif difficulty == GOOD_GUY:
+		max_take = 2
+		threshold = 2.5
 	var best_gain := 0.0
 	var best_t0 := 0
 	var best_t1 := 0
@@ -473,7 +510,6 @@ func _decide_market(view: Dictionary, my_index: int, me: Dictionary) -> Dictiona
 				best_gain = gain
 				best_t0 = t0
 				best_t1 = t1
-	var threshold := 1.2 if difficulty == HARD else 2.0
 	if best_gain >= threshold:
 		var set_aside := _zero_counts()
 		for j in range(best_t0 + best_t1):
@@ -523,6 +559,12 @@ func _plan_bag(view: Dictionary, my_index: int, hand: Array) -> Dictionary:
 			return _plan_bag_easy(view, my_index, hand)
 		NORMAL:
 			return _plan_bag_ev(view, my_index, hand, 4)
+		MASTER:
+			return _plan_bag_master(view, my_index, hand)
+		GAMBLER:
+			return _plan_bag_gambler(view, my_index, hand)
+		GOOD_GUY:
+			return _plan_bag_good_guy(view, my_index, hand)
 		_:
 			return _plan_bag_ev(view, my_index, hand, MAX_BAG)
 
@@ -626,11 +668,155 @@ func _plan_bag_ev(view: Dictionary, my_index: int, hand: Array, max_load: int) -
 	return {"cards": best_cards, "goods": best_goods}
 
 
+## Master merchant: like the hard EV planner, but the risk estimate blends in
+## the Sheriff's observed inspection history (public log only) and the noise
+## is smaller.  Also adds the "high roller" candidate only implicitly through
+## the marginal EV selection.
+func _plan_bag_master(view: Dictionary, my_index: int, hand: Array) -> Dictionary:
+	return _plan_bag_tuned(view, my_index, hand, MAX_BAG, 0.35, 0.0, 0, 0.15)
+
+
+## Gambler merchant: risk-seeking.  Low assumed inspection probability, a
+## bonus for risky value, minimum bag size 3 (when the hand allows), plus an
+## explicit "high roller" candidate (biggest, most valuable cards, contraband
+## preferred).  Loads 3-5 cards most of the time.
+func _plan_bag_gambler(view: Dictionary, my_index: int, hand: Array) -> Dictionary:
+	return _plan_bag_tuned(view, my_index, hand, MAX_BAG, 0.0, 0.18, 3, 0.35)
+
+
+## Good guy merchant: mostly honest.  Stack the most plentiful legal good
+## (up to 4 copies, correct declaration); only rarely slip in a small white
+## lie (one contraband / off-type card).  If there is no legal card at all he
+## must bluff with the best single card.
+func _plan_bag_good_guy(view: Dictionary, my_index: int, hand: Array) -> Dictionary:
+	var declared := -1
+	var best_count := 0
+	for raw in legal_ids:
+		var t := int(raw)
+		var count := int(hand[t])
+		if count <= 0:
+			continue
+		if count > best_count or (count == best_count and declared >= 0 and int(type_value[t]) > int(type_value[declared])):
+			declared = t
+			best_count = count
+	if declared >= 0:
+		var bag := _zero_counts()
+		var take := mini(best_count, 4)
+		bag[declared] = take
+		var size := take
+		# ~10% + ~5% small white lies; everything else is a truthful bag.
+		if rng.randf() < 0.10 and size < 5:
+			var contraband := _best_extra_card(hand, bag, true, declared)
+			if contraband >= 0:
+				bag[contraband] += 1
+				size += 1
+		elif rng.randf() < 0.06 and size < 5:
+			var other := _best_extra_card(hand, bag, false, declared)
+			if other >= 0:
+				bag[other] += 1
+				size += 1
+		return {"cards": bag, "goods": declared}
+	var bag2 := _zero_counts()
+	var best := -1
+	for t in range(n_types):
+		if int(hand[t]) <= 0:
+			continue
+		if best < 0 or _effective_value(t) > _effective_value(best):
+			best = t
+	if best >= 0:
+		bag2[best] = 1
+	return {"cards": bag2, "goods": _default_legal_type()}
+
+
+## Shared tuned EV planner used by master and gambler.  `p_blend` mixes the
+## base risk model with the observed Sheriff inspection rate; `risk_bonus`
+## rewards risky card value (gambler); `min_size` filters tiny bags.
+func _plan_bag_tuned(view: Dictionary, my_index: int, hand: Array, max_load: int, p_blend: float, risk_bonus: float, min_size: int, noise: float) -> Dictionary:
+	var observed := _observed_sheriff_inspect_rate(view)
+	var hand_total := _sum_counts(hand)
+	var best_cards: Array = []
+	var best_goods := -1
+	var best_score := -1e18
+	for raw in legal_ids:
+		var declared := int(raw)
+		var p_hint := _inspect_prob(view, declared, mini(max_load, maxi(1, hand_total)))
+		if observed >= 0.0 and p_blend > 0.0:
+			p_hint = lerpf(p_hint, observed, clampf(p_blend, 0.0, 1.0))
+		var candidates: Array = []
+		var same_type := mini(int(hand[declared]), max_load)
+		if same_type > 0:
+			var truthful := _zero_counts()
+			truthful[declared] = same_type
+			candidates.append(truthful)
+		var mixed := _select_marginal_bag(view, hand, declared, max_load, p_hint)
+		if _sum_counts(mixed) > 0:
+			candidates.append(mixed)
+		if min_size > 0:
+			var high := _select_high_roller_bag(hand, declared, max_load, min_size)
+			if _sum_counts(high) > 0:
+				candidates.append(high)
+		var seen: Dictionary = {}
+		for bag in candidates:
+			var sig := _counts_sig(bag)
+			if seen.has(sig):
+				continue
+			seen[sig] = true
+			if min_size > 0 and hand_total >= min_size and _sum_counts(bag) < min_size:
+				continue
+			# Gambler evaluates with his low risk estimate; master keeps the
+			# per-bag-count risk model (like hard) and only uses the observed
+			# Sheriff rate to rank the candidate bags.
+			var ev := _bag_ev(view, declared, bag, p_hint if min_size > 0 else -1.0, risk_bonus)
+			var score := ev + rng.randf_range(-noise, noise)
+			if score > best_score:
+				best_score = score
+				best_cards = bag
+				best_goods = declared
+	if best_goods < 0:
+		return _plan_bag_ev(view, my_index, hand, max_load)
+	return {"cards": best_cards, "goods": best_goods}
+
+
+## "High roller" candidate: sort all hand cards by pass-value, with a bonus
+## for non-declared (risky) cards, and take the top max_load cards.  Used by
+## the gambler to ensure big, contraband-heavy bags are among the candidates.
+func _select_high_roller_bag(hand: Array, declared: int, max_load: int, min_size: int) -> Array:
+	var entries: Array = []
+	for t in range(n_types):
+		var copies := int(hand[t])
+		for _i in range(copies):
+			var score := _effective_value(t)
+			if t != declared:
+				score += 1.5
+			entries.append([score, t])
+	if entries.is_empty():
+		return _zero_counts()
+	entries.sort_custom(_compare_entries_desc)
+	var want := mini(max_load, entries.size())
+	want = maxi(want, mini(min_size, entries.size()))
+	var bag := _zero_counts()
+	for index in range(want):
+		bag[int(entries[index][1])] += 1
+	return bag
+
+
+## Observed share of the current Sheriff's resolved bags that were inspected.
+## Returns -1.0 until there are at least two public decisions to learn from.
+func _observed_sheriff_inspect_rate(view: Dictionary) -> float:
+	_ensure_history(view)
+	var sheriff := int(view.get("sheriff", -1))
+	var stats := _sheriff_history(sheriff)
+	var decisions := int(stats.get("inspections", 0)) + int(stats.get("accepted", 0)) + int(stats.get("free_passes", 0))
+	if decisions < 2:
+		return -1.0
+	return clampf(float(int(stats.get("inspections", 0)) + 1) / float(decisions + 2), 0.05, 0.9)
+
+
 ## Greedy expected-value selection for a fixed declaration: safe copies of the
 ## declared legal good are kept first, other cards are added only while their
 ## risk-adjusted value is positive.
-func _select_marginal_bag(view: Dictionary, hand: Array, declared: int, max_load: int) -> Array:
-	var p := _inspect_prob(view, declared, max_load)
+func _select_marginal_bag(view: Dictionary, hand: Array, declared: int, max_load: int, p_override: float = -1.0) -> Array:
+	var p := p_override if p_override >= 0.0 else _inspect_prob(view, declared, max_load)
 	var entries: Array = []
 	for t in range(n_types):
 		var count := int(hand[t])
@@ -663,11 +849,11 @@ func _select_marginal_bag(view: Dictionary, hand: Array, declared: int, max_load
 	return bag
 
 
-func _bag_ev(view: Dictionary, declared: int, bag: Array) -> float:
+func _bag_ev(view: Dictionary, declared: int, bag: Array, p_override: float = -1.0, risk_bonus: float = 0.0) -> float:
 	var count := _sum_counts(bag)
 	if count <= 0:
 		return -1e9
-	var p := _inspect_prob(view, declared, count)
+	var p := p_override if p_override >= 0.0 else _inspect_prob(view, declared, count)
 	var safe_value := 0.0
 	var risky_value := 0.0
 	var risky_penalty := 0.0
@@ -690,15 +876,19 @@ func _bag_ev(view: Dictionary, declared: int, bag: Array) -> float:
 		# A smuggler usually has to share part of the upside as a bribe.  Without
 		# this friction term the EV model would smuggle almost every hand and
 		# get inspected too often.
-		var bribe_friction := 0.25 if difficulty == NORMAL else 0.0
+		var bribe_friction := 0.0
+		if difficulty == NORMAL or difficulty == GOOD_GUY:
+			bribe_friction = 0.25
 		ev -= bribe_friction * p * (risky_value + risky_penalty)
+		if risk_bonus > 0.0:
+			ev += risk_bonus * risky_value
 	return ev
 
 
 ## The merchant's own estimate of how likely the current Sheriff is to open the
 ## bag.  Used only for planning; never reveals the Sheriff's private data.
 func _inspect_prob(view: Dictionary, declared: int, count: int) -> float:
-	var p := 0.24 if difficulty == EASY else (0.34 if difficulty == NORMAL else 0.42)
+	var p: float = float(INSPECT_BASE[clampi(difficulty, EASY, MAX_DIFFICULTY)])
 	if declared >= 0 and declared < n_types and bool(type_legal[declared]):
 		if int(type_value[declared]) >= 4:
 			p += 0.06
@@ -734,7 +924,7 @@ func _decide_declaration(view: Dictionary, my_index: int, me: Dictionary) -> Dic
 func _choose_declaration(view: Dictionary, my_index: int, bag: Array) -> int:
 	if legal_ids.is_empty():
 		return -1
-	if difficulty == EASY:
+	if difficulty == EASY or difficulty == GOOD_GUY:
 		var best := -1
 		var best_count := 0
 		for raw in legal_ids:
@@ -791,7 +981,9 @@ func _choose_target(view: Dictionary, my_index: int, inspection: Dictionary) -> 
 		candidates.append(t)
 	if candidates.is_empty():
 		return {}
-	if difficulty == EASY:
+	if difficulty == EASY or difficulty == GAMBLER:
+		# Easy picks at random; the gambler also follows his gut (or the
+		# loudest declaration) instead of maximising expected value.
 		return {"type": "select_target", "target": int(candidates[rng.randi_range(0, candidates.size() - 1)])}
 	var round_number := int(view.get("round", 0))
 	var best_target := int(candidates[0])
@@ -805,6 +997,10 @@ func _choose_target(view: Dictionary, my_index: int, inspection: Dictionary) -> 
 			score -= 100.0
 		if difficulty == NORMAL:
 			score += rng.randf_range(-1.0, 1.0)
+		elif difficulty == GOOD_GUY:
+			score += rng.randf_range(-0.6, 0.6)
+		elif difficulty == MASTER:
+			score += rng.randf_range(-0.1, 0.1)
 		else:
 			score += rng.randf_range(-0.25, 0.25)
 		if score > best_score:
@@ -919,11 +1115,27 @@ func _build_offer(view: Dictionary, my_index: int) -> Dictionary:
 				_add_stand_goods(action, stand, float(2 + rng.randi_range(0, 2)))
 		return action
 
+	if difficulty == GOOD_GUY:
+		# Good guys rarely bribe; when they do it is a small sincere gold tip
+		# (occasionally promising a declared bag card that really exists).
+		if rng.randf() < 0.28 and trade_gold > 0:
+			action["gold"] = mini(trade_gold, rng.randi_range(1, 4))
+			if rng.randf() < 0.25 and int(bag[declared]) > 0 and count > 0:
+				_promise_bag_goods(action, declared, count, 1)
+		return action
+
 	var p := _expected_inspect_rate(view, my_index)
 	var exposure := float(info["risky_value"]) + float(info["risky_penalty"])
-	var budget := p * exposure * (0.62 if difficulty == NORMAL else 0.82)
+	var budget := p * exposure * 0.82
+	if difficulty == NORMAL:
+		budget = p * exposure * 0.62
+	elif difficulty == MASTER:
+		budget = _master_offer_budget(view, my_index, info)
+	elif difficulty == GAMBLER:
+		# Reckless overbid: far above the EV price, plus a flat boast premium.
+		budget = p * exposure * 1.25 + 2.0
 	var gold_cap := trade_gold
-	if trade_gold <= 10:
+	if trade_gold <= 10 and difficulty != GAMBLER:
 		gold_cap = maxi(0, trade_gold - 1)
 	var gold_offer := mini(gold_cap, roundi(budget))
 	if gold_offer <= 0 and gold_cap > 0 and budget >= 1.2:
@@ -934,8 +1146,20 @@ func _build_offer(view: Dictionary, my_index: int) -> Dictionary:
 	# Gold is the primary bribe (the Sheriff values it 1:1).  Spend whatever is
 	# left of the budget on a declared-goods bag promise (a real promise when
 	# copies exist, otherwise a legal bluff) and on stand goods (always real).
-	if remaining_budget >= 2.0 and rng.randf() < (0.4 if difficulty == NORMAL else 0.6):
-		var want := 1 + rng.randi_range(0, 1 if difficulty == NORMAL else 2)
+	var promise_chance := 0.6
+	if difficulty == NORMAL:
+		promise_chance = 0.4
+	elif difficulty == GAMBLER:
+		promise_chance = 0.85
+	if remaining_budget >= 2.0 and rng.randf() < promise_chance:
+		var want := 1 + rng.randi_range(0, 2)
+		if difficulty == NORMAL:
+			want = 1 + rng.randi_range(0, 1)
+		elif difficulty == GAMBLER:
+			want = 2 + rng.randi_range(0, 2)
+			if rng.randf() < 0.35:
+				# Big boast: promise the whole declared bag size.
+				want = count
 		var room := mini(count, want)
 		var unit_score := _effective_value(declared) * _promise_weight(declared, declared)
 		var affordable := int(floor(remaining_budget / maxf(1.0, unit_score)))
@@ -943,13 +1167,30 @@ func _build_offer(view: Dictionary, my_index: int) -> Dictionary:
 		if promise > 0:
 			_promise_bag_goods(action, declared, count, promise)
 			remaining_budget -= float(promise) * unit_score
-	if remaining_budget >= 1.0 and rng.randf() < 0.75:
+	var stand_chance := 0.9 if difficulty == GAMBLER else 0.75
+	if remaining_budget >= 1.0 and rng.randf() < stand_chance:
 		_add_stand_goods(action, stand, remaining_budget)
 
 	# A small chance of an extra goodwill token when there is spare gold.
 	if int(action["gold"]) == 0 and trade_gold > 3 and rng.randf() < 0.35:
 		action["gold"] = 1
 	return action
+
+
+## Master merchant: price the bribe against a public-information model of the
+## Sheriff's inspect EV (cues + history + offer-active suspicion bump), plus a
+## small margin, and never offer more than 92% of the exposure.
+func _master_offer_budget(view: Dictionary, my_index: int, info: Dictionary) -> float:
+	var exposure := float(info["risky_value"]) + float(info["risky_penalty"])
+	if exposure <= 0.0:
+		return 0.0
+	var p_est := _expected_inspect_rate(view, my_index)
+	var budget := p_est * exposure * 0.80
+	var p_sheriff := _suspicion(view, my_index, my_index) + 0.30
+	p_sheriff = minf(p_sheriff, 0.92)
+	var sheriff_ev := _inspect_ev(view, my_index, my_index, p_sheriff)
+	budget = maxf(budget, sheriff_ev + 0.2)
+	return minf(budget, exposure * 0.92)
 
 
 func _promise_bag_goods(action: Dictionary, declared: int, declared_count: int, wanted: int) -> void:
@@ -998,7 +1239,7 @@ func _promise_weight(t: int, declared: int) -> float:
 	return 0.45
 
 
-func _offer_score(view: Dictionary, target: int, offer: Dictionary) -> float:
+func _offer_score(view: Dictionary, target: int, offer: Dictionary, promise_trust: float = 1.0) -> float:
 	var total := float(int(offer.get("gold", 0)))
 	var stand_goods := _counts_from(offer.get("stand_goods", []))
 	var bag_goods := _counts_from(offer.get("bag_goods", []))
@@ -1014,7 +1255,7 @@ func _offer_score(view: Dictionary, target: int, offer: Dictionary) -> float:
 		var promised := int(bag_goods[t])
 		if promised > 0:
 			# Bag promises are only paid if the card really is in the bag.
-			total += float(promised) * _effective_value(t) * _promise_weight(t, declared)
+			total += float(promised) * _effective_value(t) * _promise_weight(t, declared) * promise_trust
 	return total
 
 
@@ -1027,9 +1268,20 @@ func _expected_inspect_rate(view: Dictionary, my_index: int) -> float:
 	var sheriff := int(view.get("sheriff", -1))
 	var stats := _sheriff_history(sheriff)
 	var decisions := int(stats.get("inspections", 0)) + int(stats.get("accepted", 0)) + int(stats.get("free_passes", 0))
-	if difficulty >= NORMAL and decisions >= 2:
+	var weight := 0.0
+	match difficulty:
+		NORMAL:
+			weight = 0.35
+		HARD:
+			weight = 0.55
+		MASTER:
+			weight = 0.65
+		GAMBLER:
+			weight = 0.25
+		GOOD_GUY:
+			weight = 0.35
+	if weight > 0.0 and decisions >= 2:
 		var observed := float(int(stats.get("inspections", 0)) + 1) / float(decisions + 2)
-		var weight := 0.35 if difficulty == NORMAL else 0.55
 		base = lerpf(base, observed, weight)
 	return clampf(base, 0.05, 0.9)
 
@@ -1043,11 +1295,23 @@ func _suspicion(view: Dictionary, my_index: int, target: int) -> float:
 	var declaration: Dictionary = declaration_raw
 	var declared := int(declaration.get("goods", -1))
 	var count := int(declaration.get("count", 0))
-	var p := 0.27 if difficulty == EASY else 0.34
+	var p := 0.34
 	if difficulty == EASY:
+		p = 0.27
+	elif difficulty == GOOD_GUY:
+		p = 0.28
+	elif difficulty == GAMBLER:
+		p = 0.36
+	if difficulty == EASY or difficulty == GOOD_GUY:
 		p += 0.02 * float(maxi(0, count - 2))
 		if declared >= 0 and declared < n_types and bool(type_legal[declared]) and int(type_value[declared]) >= 4:
 			p += 0.05
+		if difficulty == GOOD_GUY:
+			# The good guy rarely reads an offer as a sign of guilt.
+			var early_inspection: Dictionary = view.get("inspection", {}) if view.get("inspection") is Dictionary else {}
+			var early_offer: Variant = early_inspection.get("offer")
+			if early_offer is Dictionary and bool((early_offer as Dictionary).get("active", false)):
+				p += 0.04
 		return clampf(p, 0.05, 0.8)
 
 	_ensure_history(view)
@@ -1063,8 +1327,9 @@ func _suspicion(view: Dictionary, my_index: int, target: int) -> float:
 	var stats := _player_history(target)
 	var lies := int(stats.get("lies", 0))
 	var truths := int(stats.get("truths", 0))
-	if difficulty == HARD:
-		p = (float(lies) + prior * 2.5) / (float(lies + truths) + 2.5)
+	if difficulty == HARD or difficulty == MASTER:
+		var prior_strength := 2.5
+		p = (float(lies) + prior * prior_strength) / (float(lies + truths) + prior_strength)
 	else:
 		var observed_rate := float(lies + 1) / float(lies + truths + 2)
 		var confidence := float(lies + truths) / float(lies + truths + 2)
@@ -1088,8 +1353,16 @@ func _suspicion(view: Dictionary, my_index: int, target: int) -> float:
 	if offer_raw is Dictionary and bool((offer_raw as Dictionary).get("active", false)):
 		var offer: Dictionary = offer_raw
 		# Our truthful merchants never offer a bribe, so a real offer is a
-		# strong (but not certain) tell.  Normal/hard react to it; easy doesn't.
-		p += 0.28 if difficulty == HARD else 0.16
+		# strong (but not certain) tell.  Hard/master react strongly; gambler
+		# barely reads it; normal moderately; easy/good guy not at all (early).
+		if difficulty == HARD:
+			p += 0.28
+		elif difficulty == MASTER:
+			p += 0.30
+		elif difficulty == GAMBLER:
+			p += 0.08
+		else:
+			p += 0.16
 		if int(offer.get("gold", 0)) >= 6:
 			p += 0.04
 	return clampf(p, 0.06, 0.92)
@@ -1106,21 +1379,55 @@ func _inspect_ev(view: Dictionary, my_index: int, target: int, p: float) -> floa
 	if count <= 0 or declared < 0 or declared >= n_types:
 		return 0.0
 	var compensation := float(count) * float(type_penalty[declared])
-	var factor := 0.74 if difficulty == EASY else (0.80 if difficulty == NORMAL else 0.86)
+	var factor := 0.86
+	match difficulty:
+		EASY:
+			factor = 0.74
+		NORMAL:
+			factor = 0.80
+		HARD:
+			factor = 0.86
+		MASTER:
+			factor = 0.90
+		GAMBLER:
+			factor = 0.90
+		GOOD_GUY:
+			factor = 0.80
 	var fine_if_lie := float(count) * _avg_contraband_penalty() * factor
 	return p * fine_if_lie - (1.0 - p) * compensation
 
 
 func _sheriff_response(view: Dictionary, my_index: int, target: int, offer: Dictionary) -> Dictionary:
 	var p := _suspicion(view, my_index, target)
-	var offer_score := _offer_score(view, target, offer)
 	var inspect_ev := _inspect_ev(view, my_index, target, p)
+	var promise_trust := 1.0
+	if difficulty == MASTER:
+		# Master reads the target's public inspection history: a caught liar's
+		# bag promises are discounted, a twice-verified honest seat is trusted.
+		_ensure_history(view)
+		var history_stats := _player_history(target)
+		var caught_lies := int(history_stats.get("lies", 0))
+		var caught_truths := int(history_stats.get("truths", 0))
+		if caught_lies > caught_truths:
+			promise_trust = 0.6
+		elif caught_truths >= 2 and caught_lies == 0:
+			promise_trust = 1.15
+	var offer_score := _offer_score(view, target, offer, promise_trust)
 	if difficulty == EASY:
 		# Easy Sheriffs happily take almost any bribe and only rarely dig in.
 		if offer_score >= 1.0 and not (p >= 0.62 and rng.randf() < 0.35):
 			return {"type": "accept_offer"}
 		if rng.randf() < 0.7:
 			return {"type": "inspect", "discard_pile": 0}
+		return {"type": "pass"}
+	if difficulty == GOOD_GUY:
+		# Trusting Sheriff: accepts reasonable offers, only opens clearly bad bags.
+		if offer_score >= 0.25 and offer_score >= inspect_ev - 1.5:
+			return {"type": "accept_offer"}
+		if inspect_ev > 0.8:
+			return {"type": "inspect", "discard_pile": 0}
+		if offer_score >= 0.25:
+			return {"type": "accept_offer"}
 		return {"type": "pass"}
 	if difficulty == NORMAL:
 		inspect_ev += rng.randf_range(-0.4, 0.4)
@@ -1129,6 +1436,28 @@ func _sheriff_response(view: Dictionary, my_index: int, target: int, offer: Dict
 		if inspect_ev > 0.15:
 			return {"type": "inspect", "discard_pile": 0}
 		if offer_score >= 0.25:
+			return {"type": "accept_offer"}
+		return {"type": "pass"}
+	if difficulty == GAMBLER:
+		# Thrill-seeking Sheriff: takes a big offer on impulse, then falls back
+		# to speculative bag-opening ("let's see what is inside").
+		if offer_score >= 8.0 and rng.randf() < 0.55:
+			return {"type": "accept_offer"}
+		if offer_score >= 3.0 and rng.randf() < 0.35:
+			return {"type": "accept_offer"}
+		if inspect_ev > 0.0 or rng.randf() < 0.65:
+			return {"type": "inspect", "discard_pile": 0}
+		if offer_score >= 0.25:
+			return {"type": "accept_offer"}
+		return {"type": "pass"}
+	if difficulty == MASTER:
+		# Master: compare the history-adjusted offer value against a sharper
+		# inspect EV (factor 0.90); no arbitrary tolerance either way.
+		if offer_score > 0.05 and offer_score >= inspect_ev:
+			return {"type": "accept_offer"}
+		if inspect_ev > 0.05:
+			return {"type": "inspect", "discard_pile": 0}
+		if offer_score > 0.05:
 			return {"type": "accept_offer"}
 		return {"type": "pass"}
 	# Hard: near-rational comparison of the bribe against the inspection EV.
@@ -1148,8 +1477,22 @@ func _sheriff_no_offer_choice(view: Dictionary, my_index: int, target: int) -> D
 		if (p >= 0.6 and rng.randf() < 0.5) or rng.randf() < 0.12:
 			return {"type": "inspect", "discard_pile": 0}
 		return {"type": "pass"}
+	if difficulty == GOOD_GUY:
+		# Trusting Sheriff: rarely opens a bag without a strong reason.
+		if inspect_ev > 1.0 or (inspect_ev > 0.0 and rng.randf() < 0.35) or (inspect_ev > -0.7 and rng.randf() < 0.08):
+			return {"type": "inspect", "discard_pile": 0}
+		return {"type": "pass"}
 	if difficulty == NORMAL:
 		if inspect_ev > 0.3 or (inspect_ev > -0.5 and rng.randf() < 0.35):
+			return {"type": "inspect", "discard_pile": 0}
+		return {"type": "pass"}
+	if difficulty == GAMBLER:
+		# Speculative inspections: opens even when the EV is slightly negative.
+		if inspect_ev > -1.5 or rng.randf() < 0.5:
+			return {"type": "inspect", "discard_pile": 0}
+		return {"type": "pass"}
+	if difficulty == MASTER:
+		if inspect_ev > 0.0:
 			return {"type": "inspect", "discard_pile": 0}
 		return {"type": "pass"}
 	if inspect_ev > 0.05:

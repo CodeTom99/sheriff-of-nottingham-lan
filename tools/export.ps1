@@ -438,6 +438,14 @@ if ($SkipUiSmoke) {
         Write-Host ("Window       : '{0}' (pid {1})" -f $windowTitle, $script:uiProc.Id)
         $script:uiaRoot = [System.Windows.Automation.AutomationElement]::FromHandle($script:uiProc.MainWindowHandle)
 
+        # v1.2: a pristine user profile shows the first-run 9-page tutorial over
+        # the main menu. Dismiss it through its real "跳过" button before the
+        # normal main-menu smoke flow (a returning profile will not show it).
+        if ($null -ne (Wait-UiaNamed '跳过' 6)) {
+            Invoke-UiaButton '跳过' 5 | Out-Null
+            Write-Host 'Tutorial     : first-run 9-page tutorial shown; skipped via UIA'
+            Start-Sleep -Milliseconds 500
+        }
         if ($null -eq (Wait-UiaNamed '创建房间' 18)) { throw 'Main menu did not expose the 创建房间 button' }
         Write-Host 'Main menu    : OK'
         Invoke-UiaButton '创建房间' | Out-Null

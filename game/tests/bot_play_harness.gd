@@ -374,6 +374,9 @@ static func _new_stats() -> Dictionary:
 		"offers": 0,
 		"nonzero_offers": 0,
 		"zero_offers": 0,
+		"gold_offered": 0,
+		"stand_goods_offered": 0,
+		"bag_goods_promised": 0,
 		"inspections": 0,
 		"truthful_inspections": 0,
 		"lies_found": 0,
@@ -384,6 +387,8 @@ static func _new_stats() -> Dictionary:
 		"compensation": 0,
 		"debts_paid": 0,
 		"declarations": 0,
+		"declared_truthful": 0,
+		"declared_lies": 0,
 		"target_selections": 0,
 		"royal_cards_inspected": 0,
 	}
@@ -498,6 +503,7 @@ static func play_game(core, types: Array, player_count: int, difficulties: Array
 	var game_over_view: Dictionary = {}
 	var last_log_size := 0
 	var empty_polls := 0
+	var seat_bags: Dictionary = {}
 
 	var initial_view := parse_json(core.call("get_view", 0))
 	if initial_view.is_empty():
@@ -561,12 +567,37 @@ static func play_game(core, types: Array, player_count: int, difficulties: Array
 			_bump(stats["actions"], action_type)
 			_bump(stats["phases"], phase_before)
 			if action_type == "load_bag":
-				_bump(stats["bags_by_size"], counts_sum(action.get("cards", [])))
+				var loaded_cards: Array = counts_values(action.get("cards", []))
+				seat_bags[seat] = loaded_cards
+				_bump(stats["bags_by_size"], counts_sum(loaded_cards))
+			elif action_type == "declare":
+				# Direct honesty measure: does the declaration match the real bag?
+				var bag_cards: Array = seat_bags.get(seat, [])
+				var declared_type := int(action.get("goods", -1))
+				var declared_count := int(action.get("count", 0))
+				var truthful_declaration := declared_count == counts_sum(bag_cards)
+				if truthful_declaration:
+					for type_index in range(types.size()):
+						var expected := int(bag_cards[type_index]) if type_index < bag_cards.size() else 0
+						if type_index == declared_type:
+							if expected != declared_count:
+								truthful_declaration = false
+								break
+						elif expected != 0:
+							truthful_declaration = false
+							break
+				if truthful_declaration:
+					stats["declared_truthful"] = int(stats["declared_truthful"]) + 1
+				else:
+					stats["declared_lies"] = int(stats["declared_lies"]) + 1
 			elif action_type == "offer":
 				stats["offers"] = int(stats["offers"]) + 1
 				var nonzero := int(action.get("gold", 0)) > 0 or counts_sum(action.get("stand_goods", [])) > 0 or counts_sum(action.get("bag_goods", [])) > 0
 				if nonzero:
 					stats["nonzero_offers"] = int(stats["nonzero_offers"]) + 1
+					stats["gold_offered"] = int(stats["gold_offered"]) + int(action.get("gold", 0))
+					stats["stand_goods_offered"] = int(stats["stand_goods_offered"]) + counts_sum(action.get("stand_goods", []))
+					stats["bag_goods_promised"] = int(stats["bag_goods_promised"]) + counts_sum(action.get("bag_goods", []))
 				else:
 					stats["zero_offers"] = int(stats["zero_offers"]) + 1
 			var post_view := parse_json(core.call("get_view", seat))
@@ -655,6 +686,9 @@ static func play_game(core, types: Array, player_count: int, difficulties: Array
 		return result
 	if int(stats["bribed_passes"]) + int(stats["free_passes"]) != int(stats["passes"]):
 		result["error"] = "bribe/free pass counters do not add up"
+		return result
+	if int(stats["declared_truthful"]) + int(stats["declared_lies"]) != total_bags:
+		result["error"] = "declared %d bags but expected %d" % [int(stats["declared_truthful"]) + int(stats["declared_lies"]), total_bags]
 		return result
 	result["ok"] = true
 	return result

@@ -11,29 +11,33 @@ extends SceneTree
 ##      cancel_target, pay_debt, end_round), counts-array lengths, turn/phase
 ##      guards, view privacy, view non-mutation, no repeated offers and the
 ##      minimal legal debt-payment selection (including Royal Goods values).
-##   2. Full self-play on 3 / 4 / 5 players x easy / normal / hard, with every
-##      seat driven by its own BotBrain and each decision receiving only that
-##      seat's filtered view.  Checks: every apply_action is accepted, the game
+##   2. Full self-play on 3 / 4 / 5 players x all six difficulties (0 easy,
+##      1 normal, 2 hard, 3 master, 4 gambler, 5 good guy), with every seat
+##      driven by its own BotBrain and each decision receiving only that seat's
+##      filtered view.  Checks: every apply_action is accepted, the game
 ##      reaches game_over, no stuck state, all phases/actions are exercised,
-##      bags are resolved exactly once, all bag sizes 1..5 occur, arrays have
-##      the catalog's type count, and every game was reproducible.
+##      bags are resolved once, all bag sizes 1..5 occur, arrays have the
+##      catalog's type count, and every game was reproducible.
 ##   3. If the catalog has 15 types (Royal Goods core), a second suite runs with
 ##      use_royal_goods=true + hand_size=7 + remove_random=10 and asserts that
 ##      Royal cards actually reach final stands.
-##   4. Mixed-difficulty tables (easy/normal/hard in the same game) for both
-##      suites, a same-seed deterministic replay check, and a different-seed
-##      divergence check.
+##   4. Mixed-difficulty tables (all six tiers share games) for both suites, a
+##      same-seed deterministic replay check (mixed master/gambler/good-guy
+##      seats), a different-seed divergence check, and a per-tier behaviour
+##      table (honesty, bag size, offer/bribe/inspection rates, score) showing
+##      the new personalities are actually observable.
 
 const Harness = preload("res://tests/bot_play_harness.gd")
 const BotBrain = preload("res://scripts/bot_brain.gd")
 
 const BASE_SEEDS := [2026, 2027]
 const PLAYER_COUNTS := [3, 4, 5]
-const DIFFICULTIES := [0, 1, 2]
+const DIFFICULTIES := [0, 1, 2, 3, 4, 5]
+const DIFFICULTY_LABELS := ["easy", "normal", "hard", "master", "gambler", "good_guy"]
 const MIXED_SEATS := {
-	3: [0, 1, 2],
-	4: [0, 1, 2, 1],
-	5: [2, 1, 0, 1, 2],
+	3: [0, 1, 3],
+	4: [2, 3, 4, 5],
+	5: [0, 1, 2, 3, 4],
 }
 
 var _failures: Array = []
@@ -264,6 +268,10 @@ func _run_shape_unit_tests(core, types: Array, legal_ids: Array) -> void:
 	_check(types.size() == n and JSON.stringify(types) == before, "constructor must not mutate card_defs")
 	_check(int(normal.difficulty) == 1 and int(hard.difficulty) == 2, "constructor stores difficulty")
 	_check(int(normal.n_types) == n, "constructor records n_types from card_defs")
+	_check(int(BotBrain.new(types, 99, 1).difficulty) == BotBrain.GOOD_GUY, "difficulty above 5 clamps to GOOD_GUY")
+	_check(int(BotBrain.new(types, -7, 1).difficulty) == BotBrain.EASY, "negative difficulty clamps to EASY")
+	_check(BotBrain.MASTER == 3 and BotBrain.GAMBLER == 4 and BotBrain.GOOD_GUY == 5, "new tier constants are 3/4/5")
+	_check(BotBrain.DIFFICULTY_NAMES.size() == 6 and str(BotBrain.DIFFICULTY_NAMES[3]) == "大师" and str(BotBrain.DIFFICULTY_NAMES[4]) == "赌徒" and str(BotBrain.DIFFICULTY_NAMES[5]) == "老好人", "DIFFICULTY_NAMES exposes the six lobby labels")
 
 	# market (current seat only)
 	var market_view := _market_view(types)
@@ -396,6 +404,19 @@ func _run_shape_unit_tests(core, types: Array, legal_ids: Array) -> void:
 	var pending_action: Dictionary = normal.decide(pending_test, 0)
 	_check(str(pending_action.get("type", "")) == "pay_debt", "pending debt is handled before the market phase")
 	_check(normal.decide(pending_test, 1).is_empty(), "non-debtor waits while a payment is pending")
+
+	# Every difficulty tier (0..5) must produce legal shapes on a fresh state.
+	for raw_tier in range(0, 6):
+		var tier := int(raw_tier)
+		var tier_brain := BotBrain.new(types, tier, 7300 + tier)
+		var tier_load_view := _load_view(types)
+		var tier_load_action: Dictionary = tier_brain.decide(tier_load_view, 1)
+		_check(str(tier_load_action.get("type", "")) == "load_bag" and Harness.check_action_shape(tier_load_action, tier_load_view, 1, types) == "",
+			"tier %d load_bag is a legal shape: %s" % [tier, str(tier_load_action)])
+		var tier_decl_view := _declaration_view(types)
+		var tier_decl_action: Dictionary = tier_brain.decide(tier_decl_view, 1)
+		_check(str(tier_decl_action.get("type", "")) == "declare" and Harness.check_action_shape(tier_decl_action, tier_decl_view, 1, types) == "",
+			"tier %d declare is a legal shape: %s" % [tier, str(tier_decl_action)])
 
 	print("BOT_BRAIN_TEST unit shapes OK (%d checks so far)" % _checks)
 
@@ -605,6 +626,50 @@ func merge_suite(agg: Dictionary, stats: Dictionary) -> void:
 	agg["fines"] = int(agg.get("fines", 0)) + int(stats.get("fines", 0))
 	agg["compensation"] = int(agg.get("compensation", 0)) + int(stats.get("compensation", 0))
 	agg["debts_paid"] = int(agg.get("debts_paid", 0)) + int(stats.get("debts_paid", 0))
+	agg["declared_truthful"] = int(agg.get("declared_truthful", 0)) + int(stats.get("declared_truthful", 0))
+	agg["declared_lies"] = int(agg.get("declared_lies", 0)) + int(stats.get("declared_lies", 0))
+	agg["gold_offered"] = int(agg.get("gold_offered", 0)) + int(stats.get("gold_offered", 0))
+	agg["stand_goods_offered"] = int(agg.get("stand_goods_offered", 0)) + int(stats.get("stand_goods_offered", 0))
+	agg["bag_goods_promised"] = int(agg.get("bag_goods_promised", 0)) + int(stats.get("bag_goods_promised", 0))
+
+
+## Behaviour entry for one difficulty tier (homogeneous tables only).
+func _accumulate_behaviour(by_difficulty: Dictionary, difficulty: int, result: Dictionary) -> void:
+	var entry: Dictionary = by_difficulty.get(difficulty, {"games": 0, "steps": 0, "top_total": 0, "bags": {}})
+	entry["games"] = int(entry.get("games", 0)) + 1
+	entry["steps"] = int(entry.get("steps", 0)) + int(result.get("steps", 0))
+	entry["top_total"] = int(entry.get("top_total", 0)) + _top_total(result)
+	_merge_counts(entry["bags"], result.get("stats", {}).get("bags_by_size", {}))
+	merge_suite(entry, result.get("stats", {}))
+	by_difficulty[difficulty] = entry
+
+
+func _behaviour_metrics(entry: Dictionary) -> Dictionary:
+	var bags: Dictionary = entry.get("bags", {})
+	var bags_total := 0
+	var bag_size_sum := 0
+	for raw_size in bags.keys():
+		bags_total += int(bags[raw_size])
+		bag_size_sum += int(raw_size) * int(bags[raw_size])
+	var inspected := int(entry.get("truthful_inspections", 0)) + int(entry.get("lies_found", 0))
+	var declarations := int(entry.get("declared_truthful", 0)) + int(entry.get("declared_lies", 0))
+	var games := maxi(1, int(entry.get("games", 0)))
+	var nonzero := maxi(1, int(entry.get("nonzero_offers", 0)))
+	return {
+		"games": int(entry.get("games", 0)),
+		"steps": int(entry.get("steps", 0)),
+		"bags_total": bags_total,
+		"avg_bag": float(bag_size_sum) / float(maxi(1, bags_total)),
+		"honest_rate": float(entry.get("declared_truthful", 0)) / float(maxi(1, declarations)),
+		"inspect_rate": float(inspected) / float(maxi(1, bags_total)),
+		"truth_share": float(entry.get("truthful_inspections", 0)) / float(maxi(1, inspected)),
+		"offer_rate": float(entry.get("nonzero_offers", 0)) / float(maxi(1, bags_total)),
+		"accepted_rate": float(entry.get("bribed_passes", 0)) / float(maxi(1, bags_total)),
+		"avg_gold_per_offer": float(entry.get("gold_offered", 0)) / float(nonzero),
+		"avg_gold_per_bag": float(entry.get("gold_offered", 0)) / float(maxi(1, bags_total)),
+		"avg_promised": float(entry.get("bag_goods_promised", 0)) / float(nonzero),
+		"avg_top": float(entry.get("top_total", 0)) / float(games),
+	}
 
 
 func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictionary:
@@ -621,7 +686,9 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 	var all_agg := {"games": 0, "steps": 0, "actions": {}, "phases": {}, "bags": {},
 		"truthful_inspections": 0, "lies_found": 0, "bribed_passes": 0, "free_passes": 0,
 		"offers": 0, "nonzero_offers": 0, "fines": 0, "compensation": 0, "debts_paid": 0,
-		"top_total": 0, "royal_final": 0, "royal_inspected": 0}
+		"declared_truthful": 0, "declared_lies": 0, "gold_offered": 0,
+		"stand_goods_offered": 0, "bag_goods_promised": 0,
+		"top_total": 0, "royal_final": 0, "royal_inspected": 0, "by_difficulty": {}}
 
 	for raw_suite in suites:
 		var suite: Dictionary = raw_suite
@@ -631,6 +698,8 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 		var suite_agg := {"games": 0, "steps": 0, "actions": {}, "phases": {}, "bags": {},
 			"truthful_inspections": 0, "lies_found": 0, "bribed_passes": 0, "free_passes": 0,
 			"offers": 0, "nonzero_offers": 0, "fines": 0, "compensation": 0, "debts_paid": 0,
+			"declared_truthful": 0, "declared_lies": 0, "gold_offered": 0,
+			"stand_goods_offered": 0, "bag_goods_promised": 0,
 			"top_total": 0, "royal_final": 0, "royal_inspected": 0}
 		var suite_started := Time.get_ticks_msec()
 		print("BOT_BRAIN_TEST suite=%s config_extra=%s" % [suite_name, str(extra)])
@@ -653,6 +722,8 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 						{"seed": seed_value, "starting_sheriff": seed_value % player_count, "record_trace": false})
 					var context := "%s players=%d difficulty=%d seed=%d" % [suite_name, player_count, difficulty, seed_value]
 					_check_game_result(result, context, suite_name, suite_agg)
+					if bool(result.get("ok", false)):
+						_accumulate_behaviour(all_agg["by_difficulty"], difficulty, result)
 					_merge_counts(all_agg["actions"], result.get("stats", {}).get("actions", {}))
 					_merge_counts(all_agg["phases"], result.get("stats", {}).get("phases", {}))
 					_merge_counts(all_agg["bags"], result.get("stats", {}).get("bags_by_size", {}))
@@ -665,8 +736,8 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 					combo_games += 1
 					combo_steps += int(result.get("steps", 0))
 					combo_top += _top_total(result)
-				var diff_label: String = str(["easy", "normal", "hard"][difficulty]) if difficulty >= 0 and difficulty <= 2 else str(difficulty)
-				print("SELFPLAY %-5s %dp %-6s games=%d steps=%d avg_steps=%.1f avg_top=%.1f" % [
+				var diff_label: String = str(DIFFICULTY_LABELS[difficulty]) if difficulty >= 0 and difficulty < DIFFICULTY_LABELS.size() else str(difficulty)
+				print("SELFPLAY %-5s %dp %-7s games=%d steps=%d avg_steps=%.1f avg_top=%.1f" % [
 					suite_name, player_count, diff_label, combo_games, combo_steps,
 					float(combo_steps) / maxf(1.0, float(combo_games)),
 					float(combo_top) / maxf(1.0, float(combo_games))])
@@ -711,6 +782,44 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 		else:
 			_check(int(suite_agg["royal_final"]) == 0, "base suite must not contain Royal Goods cards (got %d)" % int(suite_agg["royal_final"]))
 
+	# Per-tier behaviour table (homogeneous tables only, base + royal combined).
+	var by_difficulty: Dictionary = all_agg["by_difficulty"]
+	if not by_difficulty.is_empty():
+		print("BOT_BRAIN_TEST BEHAVIOUR_BY_DIFFICULTY (homogeneous tables, base + royal)")
+		var tier_keys: Array = by_difficulty.keys()
+		tier_keys.sort()
+		for raw_tier in tier_keys:
+			var tier := int(raw_tier)
+			var metrics := _behaviour_metrics(by_difficulty[raw_tier])
+			var tier_label: String = str(DIFFICULTY_LABELS[tier]) if tier >= 0 and tier < DIFFICULTY_LABELS.size() else str(tier)
+			var tier_zh: String = str(BotBrain.DIFFICULTY_NAMES[tier]) if tier >= 0 and tier < BotBrain.DIFFICULTY_NAMES.size() else "?"
+			print("BEHAVIOUR tier=%d(%s/%s) games=%d avg_steps=%.1f avg_bag=%.2f honest_rate=%.2f inspect_rate=%.2f truth_share=%.2f offer_rate=%.2f accepted_rate=%.2f gold_per_offer=%.1f gold_per_bag=%.1f promised_per_offer=%.1f avg_top=%.1f" % [
+				tier, tier_label, tier_zh, int(metrics["games"]),
+				float(metrics["steps"]) / float(maxi(1, int(metrics["games"]))),
+				float(metrics["avg_bag"]), float(metrics["honest_rate"]), float(metrics["inspect_rate"]),
+				float(metrics["truth_share"]), float(metrics["offer_rate"]), float(metrics["accepted_rate"]),
+				float(metrics["avg_gold_per_offer"]), float(metrics["avg_gold_per_bag"]),
+				float(metrics["avg_promised"]), float(metrics["avg_top"])])
+		if by_difficulty.has(0) and by_difficulty.has(4) and by_difficulty.has(5):
+			var easy_m := _behaviour_metrics(by_difficulty[0])
+			var gambler_m := _behaviour_metrics(by_difficulty[4])
+			var good_m := _behaviour_metrics(by_difficulty[5])
+			_check(float(good_m["honest_rate"]) >= 0.80,
+				"good guy (tier 5) should declare truthfully >= 80%% of the time (got %.2f)" % float(good_m["honest_rate"]))
+			_check(float(good_m["honest_rate"]) > float(gambler_m["honest_rate"]) + 0.15,
+				"good guy must be clearly more honest than gambler (good=%.2f gambler=%.2f)" % [float(good_m["honest_rate"]), float(gambler_m["honest_rate"])])
+			_check(float(gambler_m["avg_bag"]) > float(good_m["avg_bag"]) + 1.0,
+				"gambler should load clearly bigger bags than good guy (gambler=%.2f good=%.2f)" % [float(gambler_m["avg_bag"]), float(good_m["avg_bag"])])
+			_check(float(gambler_m["offer_rate"]) > float(good_m["offer_rate"]) + 0.2,
+				"gambler should make real offers far more often than good guy (gambler=%.2f good=%.2f)" % [float(gambler_m["offer_rate"]), float(good_m["offer_rate"])])
+			_check(float(gambler_m["inspect_rate"]) > float(good_m["inspect_rate"]) + 0.1,
+				"gambler Sheriff should inspect speculatively more than good guy (gambler=%.2f good=%.2f)" % [float(gambler_m["inspect_rate"]), float(good_m["inspect_rate"])])
+			_check(float(gambler_m["avg_gold_per_bag"]) > float(good_m["avg_gold_per_bag"]) + 1.0,
+				"gambler should offer more gold per bag than good guy (gambler=%.1f good=%.1f)" % [float(gambler_m["avg_gold_per_bag"]), float(good_m["avg_gold_per_bag"])])
+			_check(float(easy_m["honest_rate"]) > float(gambler_m["honest_rate"]),
+				"easy should still be more honest than gambler (easy=%.2f gambler=%.2f)" % [float(easy_m["honest_rate"]), float(gambler_m["honest_rate"])])
+		print("BOT_BRAIN_TEST behaviour table done")
+
 	# Coverage assertions across the whole run.
 	var required_actions: Array = ["market", "load_bag", "declare", "select_target", "offer",
 		"accept_offer", "inspect", "pass", "cancel_target", "pay_debt", "end_round"]
@@ -731,6 +840,13 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 	_check(int(all_agg["bribed_passes"]) > 0 and int(all_agg["free_passes"]) > 0,
 		"both accepted bribes and free passes should happen")
 	_check(int(all_agg["nonzero_offers"]) > 0, "some meaningful offers should be submitted")
+	var bags_total := 0
+	for raw_size in all_agg["bags"].keys():
+		bags_total += int(all_agg["bags"][raw_size])
+	var declared_total := int(all_agg.get("declared_truthful", 0)) + int(all_agg.get("declared_lies", 0))
+	_check(declared_total == bags_total, "declared bags (%d) should equal total resolved bags (%d)" % [declared_total, bags_total])
+	_check(int(all_agg.get("declared_truthful", 0)) > 0 and int(all_agg.get("declared_lies", 0)) > 0,
+		"both truthful and lying declarations should occur")
 
 	print("BOT_BRAIN_TEST self-play aggregate: games=%d steps=%d actions=%s" % [
 		int(all_agg["games"]), int(all_agg["steps"]), _format_counts(all_agg["actions"])])
@@ -739,6 +855,8 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 		"bribed_passes": all_agg["bribed_passes"], "free_passes": all_agg["free_passes"],
 		"offers": all_agg["offers"], "nonzero_offers": all_agg["nonzero_offers"],
 		"fines": all_agg["fines"], "compensation": all_agg["compensation"], "debts_paid": all_agg["debts_paid"],
+		"declared_truthful": all_agg["declared_truthful"], "declared_lies": all_agg["declared_lies"],
+		"gold_offered": all_agg["gold_offered"], "bag_goods_promised": all_agg["bag_goods_promised"],
 	}))
 	return all_agg
 
@@ -749,7 +867,9 @@ func _run_selfplay_suites(core, types: Array, royal_supported: bool) -> Dictiona
 
 
 func _run_determinism_test(core, types: Array) -> void:
-	var seats: Array = [1, 1, 1, 1]
+	# Mixed new tiers (master, gambler, good guy, normal) so their RNG paths are
+	# covered by the same-seed replay check too.
+	var seats: Array = [3, 4, 5, 1]
 	var brain_seeds: Array = [111, 222, 333, 444]
 	var extra := {}
 	var first: Dictionary = Harness.play_game(core, types, 4, seats, brain_seeds, extra,

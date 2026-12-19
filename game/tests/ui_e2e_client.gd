@@ -36,6 +36,28 @@ func _run() -> void:
 	menu._address_edit.text = "127.0.0.1"
 	menu._port_spin.value = TEST_PORT
 	menu._on_join_pressed()
+	if not await _wait_for_scene("res://scenes/lobby.tscn", 10000):
+		print("CLIENT_UI_ERROR lobby did not load")
+		quit(1)
+		return
+	var lobby = current_scene
+	var ready_deadline := Time.get_ticks_msec() + 10000
+	while Time.get_ticks_msec() < ready_deadline and net.my_index < 0:
+		await create_timer(0.05).timeout
+	if net.my_index < 0:
+		print("CLIENT_UI_ERROR never got a lobby seat")
+		quit(1)
+		return
+	var ready_clicked := false
+	while Time.get_ticks_msec() < ready_deadline:
+		await create_timer(0.05).timeout
+		if net.is_client and net.my_index >= 0 and net.my_index < net.lobby_players.size() and bool(net.lobby_players[net.my_index].get("ready", false)):
+			ready_clicked = true
+			break
+		if not ready_clicked:
+			# Exercise the real lobby "准备" button handler.
+			lobby._on_ready_pressed()
+	await create_timer(0.1).timeout
 	var loaded := await _wait_for_scene("res://scenes/game_table.tscn", 30000)
 	if not loaded:
 		print("CLIENT_UI_ERROR table did not load")

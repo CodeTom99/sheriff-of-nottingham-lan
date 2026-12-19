@@ -16,11 +16,14 @@ var _primary_address := ""
 var _royal_check: CheckBox
 var _hand7_check: CheckBox
 var _remove10_check: CheckBox
+var _quick_check: CheckBox
 var _timeout_option: OptionButton
 var _bot_difficulty_option: OptionButton
 var _add_bot_button: Button
+var _ready_button: Button
 var _settings_hint_label: Label
 var _bot_hint_label: Label
+var _my_ready := false
 const TIMEOUT_VALUES := [0, 30, 60, 90, 120]
 
 
@@ -89,8 +92,9 @@ func _build() -> void:
 
 	# Host-selectable game options (clients see the current values disabled).
 	root.add_child(Kit.make_hsep())
-	var settings_row := HBoxContainer.new()
-	settings_row.add_theme_constant_override("separation", 14)
+	var settings_row := HFlowContainer.new()
+	settings_row.add_theme_constant_override("h_separation", 14)
+	settings_row.add_theme_constant_override("v_separation", 6)
 	root.add_child(settings_row)
 	var settings_title := Kit.make_label("规则选项", 18, Kit.GOLD_BRIGHT)
 	settings_title.custom_minimum_size = Vector2(92, 0)
@@ -113,6 +117,12 @@ func _build() -> void:
 	_remove10_check.tooltip_text = "开局洗牌后随机拿走 10 张牌且不公开，没人知道完整牌库。"
 	settings_row.add_child(_remove10_check)
 	_remove10_check.toggled.connect(_on_remove10_toggled)
+	_quick_check = CheckBox.new()
+	_quick_check.text = "快速局"
+	_quick_check.focus_mode = Control.FOCUS_NONE
+	_quick_check.tooltip_text = "每人只当 1 次关长：3/4/5 人 = 3/4/5 轮。适合时间短的局，仍按正常规则计分。"
+	settings_row.add_child(_quick_check)
+	_quick_check.toggled.connect(_on_quick_toggled)
 	var timeout_label := Kit.make_label("行动限时", 16, Kit.MUTED)
 	settings_row.add_child(timeout_label)
 	_timeout_option = OptionButton.new()
@@ -164,6 +174,11 @@ func _build() -> void:
 	_start_button.custom_minimum_size = Vector2(260, 48)
 	buttons.add_child(_start_button)
 	_start_button.pressed.connect(_on_start_pressed)
+	_ready_button = Kit.make_button("准备", "primary")
+	_ready_button.custom_minimum_size = Vector2(220, 48)
+	_ready_button.visible = false
+	buttons.add_child(_ready_button)
+	_ready_button.pressed.connect(_on_ready_pressed)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buttons.add_child(spacer)
@@ -191,11 +206,23 @@ func _refresh() -> void:
 		_player_list.add_child(_make_player_row(index, players[index]))
 	var host_mode: bool = Net.is_host
 	_start_button.visible = host_mode
+	_ready_button.visible = not host_mode and Net.my_index >= 0
 	_copy_button.visible = host_mode
-	_start_button.disabled = count < Net.MIN_PLAYERS or count > Net.MAX_PLAYERS
+	_my_ready = false
+	if Net.my_index >= 0 and Net.my_index < players.size():
+		_my_ready = bool(players[Net.my_index].get("ready", false))
+	_ready_button.text = "取消准备" if _my_ready else "准备"
+	_ready_button.disabled = count < 2 or count > Net.MAX_PLAYERS
+	var all_ready: bool = Net.all_humans_ready()
+	_start_button.disabled = _started or count < Net.MIN_PLAYERS or count > Net.MAX_PLAYERS or not all_ready
 	_sync_options_controls()
 	if host_mode:
-		_hint_label.text = "至少需要 3 名玩家（可以包含电脑）。人齐后点击“开始游戏”。" if count < Net.MIN_PLAYERS else "人数已满足，可以开始游戏。"
+		if count < Net.MIN_PLAYERS:
+			_hint_label.text = "至少需要 3 名玩家（可以包含电脑）。人齐后点击“开始游戏”。"
+		elif not all_ready:
+			_hint_label.text = "等待真人玩家准备：%s。" % "、".join(_unready_names())
+		else:
+			_hint_label.text = "全员已准备，可以开始游戏。"
 		var addresses: Array = Net.local_ipv4_addresses()
 		_primary_address = ""
 		if not addresses.is_empty():
@@ -211,8 +238,21 @@ func _refresh() -> void:
 		_copy_button.disabled = _primary_address.is_empty()
 		_copy_button.visible = not _primary_address.is_empty()
 	else:
-		_hint_label.text = "等待房主开始游戏…"
+		if _my_ready:
+			_hint_label.text = "你已准备，等待房主开始游戏…"
+		else:
+			_hint_label.text = "点击“准备”，然后等待房主开始游戏。"
 		_address_label.text = "[color=#d7aa55]已连接到[/color] [color=#f2e6ce]%s:%d[/color]" % [Net.host_ip, Net.port]
+
+
+func _unready_names() -> Array:
+	var names: Array = []
+	for index in range(Net.lobby_players.size()):
+		if index == 0 or Net.is_bot_player(index):
+			continue
+		if not bool(Net.lobby_players[index].get("ready", false)):
+			names.append(str(Net.lobby_players[index].get("name", "玩家")))
+	return names
 
 
 func _sync_options_controls() -> void:
@@ -222,13 +262,14 @@ func _sync_options_controls() -> void:
 	_royal_check.set_pressed_no_signal(bool(options.get("use_royal_goods", false)))
 	_hand7_check.set_pressed_no_signal(int(options.get("hand_size", 6)) == 7)
 	_remove10_check.set_pressed_no_signal(int(options.get("remove_random", 0)) == 10)
+	_quick_check.set_pressed_no_signal(bool(options.get("quick_game", false)))
 	var timeout := int(options.get("turn_timeout", 0))
 	var timeout_index := TIMEOUT_VALUES.find(timeout)
 	if timeout_index < 0:
 		timeout_index = 0
 	_timeout_option.select(timeout_index)
 	var host_mode := Net.is_host
-	for control in [_royal_check, _hand7_check, _remove10_check, _timeout_option]:
+	for control in [_royal_check, _hand7_check, _remove10_check, _quick_check, _timeout_option]:
 		control.disabled = not host_mode
 	_add_bot_button.visible = host_mode
 	_add_bot_button.disabled = Net.lobby_players.size() >= Net.MAX_PLAYERS
@@ -240,10 +281,15 @@ func _sync_options_controls() -> void:
 		enabled.append("七张手牌")
 	if int(options.get("remove_random", 0)) == 10:
 		enabled.append("随机移除 10 张")
+	if bool(options.get("quick_game", false)):
+		enabled.append("快速局")
 	if timeout > 0:
 		enabled.append("行动限时 %d 秒" % timeout)
 	var active_text := "、".join(enabled) if not enabled.is_empty() else "基础版规则"
-	_settings_hint_label.text = "本局：%s。%s" % [active_text, ("仅房主可修改。" if not host_mode else "可自由组合；开局后不可更改。")]
+	var password_note := ""
+	if Net.has_method("has_room_password") and Net.has_room_password():
+		password_note = " 房门密码：已设置。"
+	_settings_hint_label.text = "本局：%s。%s%s" % [active_text, ("仅房主可修改。" if not host_mode else "可自由组合；开局后不可更改。"), password_note]
 	if host_mode:
 		_bot_hint_label.text = "电脑玩家由房主本地运行，使用各自视角决策（不会偷看牌）。" if Net.lobby_players.size() < Net.MAX_PLAYERS else "人数已满，无法再添加。"
 	else:
@@ -275,6 +321,10 @@ func _on_remove10_toggled(pressed: bool) -> void:
 	_set_option("remove_random", 10 if pressed else 0)
 
 
+func _on_quick_toggled(pressed: bool) -> void:
+	_set_option("quick_game", pressed)
+
+
 func _on_timeout_selected(index: int) -> void:
 	if index >= 0 and index < TIMEOUT_VALUES.size():
 		_set_option("turn_timeout", TIMEOUT_VALUES[index])
@@ -291,6 +341,20 @@ func _on_add_bot_pressed() -> void:
 
 func _on_remove_bot(index: int) -> void:
 	var error := Net.remove_bot(index)
+	if not error.is_empty():
+		_show_status(error, true)
+
+
+func _on_kick_player(index: int) -> void:
+	var error := Net.kick_player(index)
+	if not error.is_empty():
+		_show_status(error, true)
+	else:
+		_show_status("", false)
+
+
+func _on_ready_pressed() -> void:
+	var error := Net.set_ready(not _my_ready)
 	if not error.is_empty():
 		_show_status(error, true)
 
@@ -316,7 +380,7 @@ func _make_player_row(index: int, entry: Dictionary) -> PanelContainer:
 		var host_tag := Kit.make_label("房主", 15, Kit.GOLD_BRIGHT)
 		line.add_child(host_tag)
 	if is_bot:
-		var difficulty := clampi(int(entry.get("bot_difficulty", 1)), 0, 2)
+		var difficulty := clampi(int(entry.get("bot_difficulty", 1)), 0, 5)
 		line.add_child(Kit.make_label("电脑", 15, Kit.BLUE))
 		line.add_child(Kit.make_label(Net.BOT_DIFFICULTY_NAMES[difficulty], 14, Kit.MUTED))
 	if is_you:
@@ -328,8 +392,16 @@ func _make_player_row(index: int, entry: Dictionary) -> PanelContainer:
 			remove_button.custom_minimum_size = Vector2(70, 30)
 			remove_button.pressed.connect(_on_remove_bot.bind(index))
 			line.add_child(remove_button)
+		line.add_child(Kit.make_label("已就绪", 14, Kit.GREEN))
 	else:
 		line.add_child(Kit.make_label("已连接", 14, Kit.GREEN))
+		var ready := bool(entry.get("ready", false))
+		line.add_child(Kit.make_label("已准备" if ready else "未准备", 14, Kit.GREEN if ready else Kit.GOLD_DIM))
+		if Net.is_host and not is_room_host:
+			var kick_button := Kit.make_button("移出", "ghost")
+			kick_button.custom_minimum_size = Vector2(70, 30)
+			kick_button.pressed.connect(_on_kick_player.bind(index))
+			line.add_child(kick_button)
 	return row
 
 

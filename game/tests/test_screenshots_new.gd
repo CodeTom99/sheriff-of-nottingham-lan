@@ -57,6 +57,7 @@ func _run() -> void:
 	var menu = current_scene
 	menu._name_edit.text = "亚瑟"
 	menu._port_spin.value = TEST_PORT
+	menu._password_edit.text = "sheriff"
 	menu._on_host_pressed()
 	if not await _wait_scene("res://scenes/lobby.tscn"):
 		print("NEW_SHOTS_FAILED lobby")
@@ -68,6 +69,7 @@ func _run() -> void:
 	lobby._royal_check.button_pressed = true
 	lobby._hand7_check.button_pressed = true
 	lobby._remove10_check.button_pressed = true
+	lobby._quick_check.button_pressed = true
 	lobby._on_timeout_selected(2)  # 60 seconds
 	await create_timer(0.35).timeout
 	await _capture("08_lobby_five_options")

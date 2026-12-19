@@ -170,6 +170,7 @@ void Engine::reset_all() {
 	use_royal_goods_ = false;
 	hand_size_ = 6;
 	remove_random_ = 0;
+	quick_game_ = false;
 	draw_pile_.clear();
 	discard_piles_[0].clear();
 	discard_piles_[1].clear();
@@ -358,9 +359,25 @@ json Engine::start_game(const json &config) {
 				return fail("remove_random must be 0 or 10");
 			}
 		}
+		bool quick_game = false;
+		if (config.contains("quick_game")) {
+			const json &value = config.at("quick_game");
+			if (value.is_boolean()) {
+				quick_game = value.get<bool>();
+			} else if (value.is_number_integer()) {
+				const int flag = value.get<int>();
+				if (flag != 0 && flag != 1) {
+					return fail("quick_game must be true/false or 1/0");
+				}
+				quick_game = (flag == 1);
+			} else {
+				return fail("quick_game must be a boolean or 0/1 integer");
+			}
+		}
 		use_royal_goods_ = use_royal;
 		hand_size_ = hand_size;
 		remove_random_ = remove_random;
+		quick_game_ = quick_game;
 
 		if (!config.contains("players") || !config.at("players").is_array()) {
 			return fail("players array is required");
@@ -393,7 +410,12 @@ json Engine::start_game(const json &config) {
 		}
 		rng_.seed(seed_);
 
-		total_rounds_ = (player_count_ == 3) ? (player_count_ * 3) : (player_count_ * 2);
+		if (quick_game_) {
+			// Fast game: every player serves as Sheriff exactly once.
+			total_rounds_ = player_count_;
+		} else {
+			total_rounds_ = (player_count_ == 3) ? (player_count_ * 3) : (player_count_ * 2);
+		}
 
 		if (config.contains("starting_sheriff") && config.at("starting_sheriff").is_number_integer()) {
 			const int requested = config.at("starting_sheriff").get<int>();
@@ -417,6 +439,7 @@ json Engine::start_game(const json &config) {
 				{"use_royal_goods", use_royal_goods_},
 				{"hand_size", hand_size_},
 				{"remove_random", remove_random_},
+				{"quick_game", quick_game_},
 		};
 		append_event(json{
 				{"event", "game_start"},
@@ -1519,6 +1542,7 @@ json Engine::get_view(int viewer_id) const {
 			{"use_royal_goods", use_royal_goods_},
 			{"hand_size", hand_size_},
 			{"remove_random", remove_random_},
+			{"quick_game", quick_game_},
 	};
 	view["you"] = viewer_id;
 	view["deck_count"] = draw_pile_.size();

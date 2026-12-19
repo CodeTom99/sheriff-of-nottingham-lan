@@ -42,12 +42,15 @@ func _run() -> void:
 	var menu = current_scene
 	menu._name_edit.text = "SoloUI"
 	menu._port_spin.value = TEST_PORT
+	menu._password_edit.text = "solo-secret"
 	menu._on_host_pressed()
 	if not await _wait_for_scene("res://scenes/lobby.tscn", 5000):
 		print("LOBBY_BOTS_FAILED lobby")
 		quit(1)
 		return
 	var lobby = current_scene
+	_check(net.has_room_password(), "host password should be recorded")
+	_check(lobby._settings_hint_label.text.contains("房门密码：已设置"), "lobby hint should show that a room password is set")
 	_check(not lobby._add_bot_button.disabled, "add-bot button should be enabled")
 	lobby._bot_difficulty_option.select(2)
 	lobby._on_add_bot_pressed()
@@ -61,13 +64,16 @@ func _run() -> void:
 	lobby._royal_check.button_pressed = true
 	lobby._hand7_check.button_pressed = true
 	lobby._remove10_check.button_pressed = true
+	lobby._quick_check.button_pressed = true
 	lobby._on_timeout_selected(1)  # 30 seconds
 	_check(bool(net.game_options.get("use_royal_goods", false)), "royal option should apply")
 	_check(int(net.game_options.get("hand_size", 0)) == 7, "hand_size should be 7")
 	_check(int(net.game_options.get("remove_random", -1)) == 10, "remove_random should be 10")
+	_check(bool(net.game_options.get("quick_game", false)), "quick_game should apply")
 	_check(int(net.game_options.get("turn_timeout", -1)) == 30, "turn_timeout should be 30")
 	_check(lobby._royal_check.button_pressed and lobby._hand7_check.button_pressed, "checkbox states should remain checked")
 	_check(lobby._settings_hint_label.text.contains("皇家货物") and lobby._settings_hint_label.text.contains("行动限时 30 秒"), "settings summary should reflect choices")
+	_check(lobby._settings_hint_label.text.contains("快速局"), "settings summary should mention quick game")
 	lobby._on_start_pressed()
 	if not await _wait_for_scene("res://scenes/game_table.tscn", 8000):
 		print("LOBBY_BOTS_FAILED table")
@@ -82,6 +88,8 @@ func _run() -> void:
 	if not view.is_empty():
 		_check(view.get("options", {}).get("use_royal_goods", false) == true, "view should expose royal option")
 		_check(int(view.get("options", {}).get("hand_size", 0)) == 7, "view should expose 7-card hand")
+		_check(bool(view.get("options", {}).get("quick_game", false)), "view should expose quick_game")
+		_check(int(view.get("total_rounds", 0)) == 3, "quick 3-player game should last 3 rounds")
 		_check(int(view.get("deck_count", 0)) == 121, "deck should be 121 after deal/removal")
 		_check(view.get("bots") == [false, true, true], "bot flags should be passed to table")
 		_check(table._options_label.visible and table._options_label.text.contains("皇家货物"), "top bar should list optional rules")

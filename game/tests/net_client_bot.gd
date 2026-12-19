@@ -31,6 +31,13 @@ func _run() -> void:
 			print("CLIENT_CONNECTION_FAILED name=", my_name)
 			quit(1)
 			return
+		# v1.2: every human must ready up in the lobby before the host can start.
+		if net.is_client and not net.game_active and net.my_index >= 0 and net.my_index < net.lobby_players.size():
+			if not bool(net.lobby_players[net.my_index].get("ready", false)):
+				var ready_error: String = net.set_ready(true)
+				if not ready_error.is_empty():
+					print("CLIENT_READY_ERROR name=", my_name, " ", ready_error)
+			continue
 		if not net.game_active or net.local_view.is_empty():
 			continue
 		var view: Dictionary = net.local_view

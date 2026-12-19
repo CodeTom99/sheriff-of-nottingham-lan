@@ -139,7 +139,7 @@ static json start_game(Engine &engine, int count, int seed = 12345, int sheriff 
 }
 
 static json start_game_options(Engine &engine, int count, bool use_royal_goods, int hand_size, int remove_random,
-		int seed = 12345, int sheriff = 0) {
+		int seed = 12345, int sheriff = 0, bool quick_game = false) {
 	return engine.start_game(json{
 			{"players", players_json(count)},
 			{"seed", seed},
@@ -147,6 +147,7 @@ static json start_game_options(Engine &engine, int count, bool use_royal_goods, 
 			{"use_royal_goods", use_royal_goods},
 			{"hand_size", hand_size},
 			{"remove_random", remove_random},
+			{"quick_game", quick_game},
 	});
 }
 
@@ -310,10 +311,11 @@ static void test_setup() {
 		CHECK_EQ(view.at("players").at(0).at("stand").size(), static_cast<size_t>(kTypeCount));
 		CHECK_EQ(view.at("players").at(0).at("contraband").size(), static_cast<size_t>(kTypeCount));
 		CHECK_EQ(view.at("players").at(0).at("legal").size(), static_cast<size_t>(4));
-		CHECK_EQ(view.at("options").size(), static_cast<size_t>(3));
+		CHECK_EQ(view.at("options").size(), static_cast<size_t>(4));
 		CHECK_EQ(view.at("options").value("use_royal_goods", true), false);
 		CHECK_EQ(view.at("options").value("hand_size", 0), 6);
 		CHECK_EQ(view.at("options").value("remove_random", -1), 0);
+		CHECK_EQ(view.at("options").value("quick_game", true), false);
 	}
 
 	Engine too_few;
@@ -750,16 +752,18 @@ static void test_optional_config() {
 	expect_ok(start_game(defaults, 3, 42, 0), "start default options");
 	json view = view_of(defaults, 0);
 	CHECK(view.contains("options"));
-	CHECK_EQ(view.at("options").size(), static_cast<size_t>(3));
+	CHECK_EQ(view.at("options").size(), static_cast<size_t>(4));
 	CHECK_EQ(view.at("options").value("use_royal_goods", true), false);
 	CHECK_EQ(view.at("options").value("hand_size", 0), 6);
 	CHECK_EQ(view.at("options").value("remove_random", -1), 0);
+	CHECK_EQ(view.at("options").value("quick_game", true), false);
 	json start_event = last_event(defaults, "game_start");
 	CHECK(start_event.is_object());
 	CHECK(start_event.contains("options"));
 	CHECK_EQ(start_event.at("options").value("use_royal_goods", true), false);
 	CHECK_EQ(start_event.at("options").value("hand_size", 0), 6);
 	CHECK_EQ(start_event.at("options").value("remove_random", -1), 0);
+	CHECK_EQ(start_event.at("options").value("quick_game", true), false);
 	CHECK(last_event(defaults, "random_remove").is_null());
 
 	// Invalid option values are rejected before a game starts.
@@ -786,6 +790,15 @@ static void test_optional_config() {
 	expect_bad(json{{"remove_random", -10}}, "remove_random -10");
 	expect_bad(json{{"remove_random", "10"}}, "remove_random string");
 	expect_bad(json{{"remove_random", 10.0}}, "remove_random float");
+	expect_bad(json{{"quick_game", 2}}, "quick_game 2");
+	expect_bad(json{{"quick_game", -1}}, "quick_game -1");
+	expect_bad(json{{"quick_game", 0.5}}, "quick_game float");
+	expect_bad(json{{"quick_game", 1.0}}, "quick_game integral float");
+	expect_bad(json{{"quick_game", "true"}}, "quick_game string");
+	expect_bad(json{{"quick_game", "1"}}, "quick_game numeric string");
+	expect_bad(json{{"quick_game", nullptr}}, "quick_game null");
+	expect_bad(json{{"quick_game", json::array({true})}}, "quick_game array");
+	expect_bad(json{{"quick_game", json{{"value", true}}}}, "quick_game object");
 
 	// The engine is still usable after rejected configs.
 	expect_ok(start_game_options(invalid, 3, false, 6, 0, 11, 0), "start after rejected options");
@@ -1108,10 +1121,11 @@ static void test_catalog_and_views() {
 	CHECK(!view.contains("game_over"));
 	for (int viewer = 0; viewer < 4; ++viewer) {
 		json viewer_view = view_of(engine, viewer);
-		CHECK_EQ(viewer_view.at("options").size(), static_cast<size_t>(3));
+		CHECK_EQ(viewer_view.at("options").size(), static_cast<size_t>(4));
 		CHECK_EQ(viewer_view.at("options").value("hand_size", 0), 7);
 		CHECK_EQ(viewer_view.at("options").value("use_royal_goods", false), true);
 		CHECK_EQ(viewer_view.at("options").value("remove_random", -1), 10);
+		CHECK_EQ(viewer_view.at("options").value("quick_game", true), false);
 	}
 }
 
@@ -1640,12 +1654,118 @@ static void test_scoring() {
 	CHECK(is_winner(tiebreak_scores, 1));
 }
 
-static void test_full_game_autoplay(int player_count, bool use_royal_goods = false, int hand_size = 6, int remove_random = 0, int seed = 0) {
+static void test_quick_game_config() {
+	const json people = players_json(3);
+
+	// quick_game=true: one round per player (3/4/5); everything else is unchanged.
+	for (int count = 3; count <= 5; ++count) {
+		Engine engine;
+		expect_ok(start_game_options(engine, count, false, 6, 0, 880 + count, 0, true),
+				"start quick " + std::to_string(count) + "p");
+		json view = view_of(engine, 0);
+		CHECK_EQ(view.at("options").size(), static_cast<size_t>(4));
+		CHECK_EQ(view.at("options").value("quick_game", false), true);
+		CHECK_EQ(view.at("options").value("use_royal_goods", true), false);
+		CHECK_EQ(view.at("options").value("hand_size", 0), 6);
+		CHECK_EQ(view.at("options").value("remove_random", -1), 0);
+		CHECK_EQ(view.value("total_rounds", 0), count);
+		CHECK_EQ(view.value("round", 0), 1);
+		CHECK_EQ(view.value("deck_count", -1), (count == 3 ? 156 : 204) - count * 6 - 10);
+		CHECK_EQ(view.at("discard_piles").at(0).size(), 5);
+		CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
+		for (int player = 0; player < count; ++player) {
+			CHECK_EQ(EngineTestAccess::player(engine, player).gold, 50);
+			CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 6);
+		}
+		json start_event = last_event(engine, "game_start");
+		CHECK(start_event.is_object());
+		CHECK_EQ(start_event.at("options").size(), static_cast<size_t>(4));
+		CHECK_EQ(start_event.at("options").value("quick_game", false), true);
+		CHECK_EQ(start_event.value("total_rounds", 0), count);
+	}
+
+	// Boolean and 0/1 integer aliases; a false value keeps the long game.
+	Engine alias_true;
+	expect_ok(alias_true.start_game(json{{"players", people}, {"seed", 1}, {"starting_sheriff", 0}, {"quick_game", true}}),
+			"quick_game bool true");
+	CHECK_EQ(view_of(alias_true, 0).value("total_rounds", 0), 3);
+	CHECK_EQ(view_of(alias_true, 0).at("options").value("quick_game", false), true);
+	CHECK_EQ(last_event(alias_true, "game_start").at("options").value("quick_game", false), true);
+
+	Engine alias_false;
+	expect_ok(alias_false.start_game(json{{"players", people}, {"seed", 1}, {"starting_sheriff", 0}, {"quick_game", false}}),
+			"quick_game bool false");
+	CHECK_EQ(view_of(alias_false, 0).value("total_rounds", 0), 9);
+	CHECK_EQ(view_of(alias_false, 0).at("options").value("quick_game", true), false);
+
+	Engine alias_one;
+	expect_ok(alias_one.start_game(json{{"players", people}, {"seed", 1}, {"starting_sheriff", 0}, {"quick_game", 1}}),
+			"quick_game int 1");
+	CHECK_EQ(view_of(alias_one, 0).value("total_rounds", 0), 3);
+	CHECK_EQ(view_of(alias_one, 0).at("options").value("quick_game", false), true);
+
+	Engine alias_zero;
+	expect_ok(alias_zero.start_game(json{{"players", people}, {"seed", 1}, {"starting_sheriff", 0}, {"quick_game", 0}}),
+			"quick_game int 0");
+	CHECK_EQ(view_of(alias_zero, 0).value("total_rounds", 0), 9);
+	CHECK_EQ(view_of(alias_zero, 0).at("options").value("quick_game", true), false);
+
+	// A non-zero starting Sheriff is still respected in a quick game.
+	Engine offset;
+	expect_ok(start_game_options(offset, 3, false, 6, 0, 885, 2, true), "quick game offset sheriff");
+	json offset_view = view_of(offset, 0);
+	CHECK_EQ(offset_view.value("sheriff", -1), 2);
+	CHECK_EQ(offset_view.value("total_rounds", 0), 3);
+
+	// Quick game combines with Royal Goods, 7-card hands and random removal:
+	// only total_rounds changes; deck composition, deal and options stay correct.
+	for (int count = 3; count <= 5; ++count) {
+		Engine engine;
+		expect_ok(start_game_options(engine, count, true, 7, 10, 890 + count, 0, true),
+				"start quick royal combo " + std::to_string(count) + "p");
+		json view = view_of(engine, 0);
+		const int built = (count == 3) ? 162 : 216;
+		CHECK_EQ(view.value("total_rounds", 0), count);
+		CHECK_EQ(view.value("round", 0), 1);
+		CHECK_EQ(view.value("deck_count", -1), built - 10 - count * 7 - 10);
+		CHECK_EQ(view.at("options").value("quick_game", false), true);
+		CHECK_EQ(view.at("options").value("use_royal_goods", false), true);
+		CHECK_EQ(view.at("options").value("hand_size", 0), 7);
+		CHECK_EQ(view.at("options").value("remove_random", -1), 10);
+		for (int player = 0; player < count; ++player) {
+			CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 7);
+		}
+		CHECK_EQ(view.at("discard_piles").at(0).size(), 5);
+		CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
+		CHECK_EQ(last_event(engine, "random_remove").value("count", -1), 10);
+	}
+
+	// Restarting on the same engine resets quick_game to the default (long game).
+	Engine restart;
+	expect_ok(start_game_options(restart, 4, false, 6, 0, 900, 0, true), "restart quick");
+	CHECK_EQ(view_of(restart, 0).value("total_rounds", 0), 4);
+	expect_ok(start_game(restart, 4, 901, 0), "restart default");
+	json restarted = view_of(restart, 0);
+	CHECK_EQ(restarted.value("total_rounds", 0), 8);
+	CHECK_EQ(restarted.at("options").value("quick_game", true), false);
+	expect_ok(start_game_options(restart, 5, false, 6, 0, 902, 0, true), "restart quick again");
+	CHECK_EQ(view_of(restart, 0).value("total_rounds", 0), 5);
+	CHECK_EQ(view_of(restart, 0).at("options").value("quick_game", false), true);
+}
+
+static void test_full_game_autoplay(int player_count, bool use_royal_goods = false, int hand_size = 6, int remove_random = 0,
+		int seed = 0, bool quick_game = false) {
 	Engine engine;
-	const int actual_seed = seed != 0 ? seed : 2024 + player_count;
-	expect_ok(start_game_options(engine, player_count, use_royal_goods, hand_size, remove_random, actual_seed, 0),
+	const int actual_seed = seed != 0 ? seed : 2024 + player_count + (quick_game ? 500 : 0);
+	const int expected_rounds = quick_game ? player_count : ((player_count == 3) ? (player_count * 3) : (player_count * 2));
+	expect_ok(start_game_options(engine, player_count, use_royal_goods, hand_size, remove_random, actual_seed, 0, quick_game),
 			"start autoplay " + std::to_string(player_count) + "p");
-	CHECK_EQ(view_of(engine, 0).at("options").value("hand_size", 0), hand_size);
+	json initial = view_of(engine, 0);
+	CHECK_EQ(initial.at("options").value("hand_size", 0), hand_size);
+	CHECK_EQ(initial.at("options").value("quick_game", !quick_game), quick_game);
+	CHECK_EQ(initial.value("total_rounds", 0), expected_rounds);
+	CHECK_EQ(initial.value("round", 0), 1);
+	CHECK_EQ(initial.value("sheriff", -1), 0);
 	int guard = 0;
 	while (guard++ < 5000) {
 		json view = view_of(engine, 0);
@@ -1658,12 +1778,41 @@ static void test_full_game_autoplay(int player_count, bool use_royal_goods = fal
 			CHECK_EQ(view.at("options").value("use_royal_goods", !use_royal_goods), use_royal_goods);
 			CHECK_EQ(view.at("options").value("hand_size", 0), hand_size);
 			CHECK_EQ(view.at("options").value("remove_random", -1), remove_random);
+			CHECK_EQ(view.at("options").value("quick_game", !quick_game), quick_game);
+			CHECK_EQ(view.value("total_rounds", 0), expected_rounds);
+			CHECK_EQ(view.value("round", 0), expected_rounds);
 			CHECK_EQ(view.at("players").at(0).at("hand").size(), static_cast<size_t>(kTypeCount));
 			for (int player = 0; player < player_count; ++player) {
 				CHECK(view.at("players").at(player).at("stand").is_array());
 				CHECK_EQ(view.at("players").at(player).at("stand").size(), static_cast<size_t>(kTypeCount));
 				CHECK_EQ(view.at("players").at(player).at("contraband").size(), static_cast<size_t>(kTypeCount));
 				CHECK_EQ(view.at("game_over").at("scoreboard").at(player).at("stand").size(), static_cast<size_t>(kTypeCount));
+			}
+			// Round count, round indices and Sheriff rotation (everyone serves
+			// exactly expected_rounds / player_count times; quick game = once).
+			std::array<int, kMaxPlayers> sheriff_visits{};
+			int round_starts = 0;
+			int round_draws = 0;
+			int expected_round_index = 0;
+			for (const json &event : EngineTestAccess::log(engine)) {
+				const std::string kind = event.value("event", "");
+				if (kind == "round_start") {
+					round_starts++;
+					expected_round_index++;
+					CHECK_EQ(event.value("round", -1), expected_round_index);
+					const int event_sheriff = event.value("sheriff", -1);
+					CHECK_EQ(event_sheriff, (expected_round_index - 1) % player_count);
+					if (event_sheriff >= 0 && event_sheriff < player_count) {
+						sheriff_visits[event_sheriff]++;
+					}
+				} else if (kind == "round_draw") {
+					round_draws++;
+				}
+			}
+			CHECK_EQ(round_starts, expected_rounds);
+			CHECK_EQ(round_draws, expected_rounds - 1);
+			for (int player = 0; player < player_count; ++player) {
+				CHECK_EQ(sheriff_visits[player], expected_rounds / player_count);
 			}
 			return;
 		}
@@ -1763,6 +1912,7 @@ int main() {
 	test_royal_bribe();
 	test_royal_debt();
 	test_royal_scoring();
+	test_quick_game_config();
 	test_scoring();
 	test_full_game_autoplay(3);
 	test_full_game_autoplay(4);
@@ -1773,6 +1923,12 @@ int main() {
 	test_full_game_autoplay(3, true, 7, 10, 3103);
 	test_full_game_autoplay(4, true, 7, 10, 3104);
 	test_full_game_autoplay(5, true, 7, 10, 3105);
+	test_full_game_autoplay(3, false, 6, 0, 3203, true);
+	test_full_game_autoplay(4, false, 6, 0, 3204, true);
+	test_full_game_autoplay(5, false, 6, 0, 3205, true);
+	test_full_game_autoplay(3, true, 7, 10, 3303, true);
+	test_full_game_autoplay(4, true, 7, 10, 3304, true);
+	test_full_game_autoplay(5, true, 7, 10, 3305, true);
 
 	std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
 	return g_failures == 0 ? 0 : 1;

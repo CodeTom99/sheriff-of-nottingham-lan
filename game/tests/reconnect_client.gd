@@ -40,6 +40,19 @@ func _run() -> void:
 		quit(1)
 		return
 	print("RECONNECT_CLIENT_CONNECTING")
+	if not await _wait_until(func() -> bool: return net.is_client and net.my_index >= 0 and net.lobby_players.size() >= 2, 12000):
+		print("RECONNECT_CLIENT_FAILED no lobby seat")
+		quit(1)
+		return
+	var ready_error: String = net.set_ready(true)
+	if not ready_error.is_empty():
+		print("RECONNECT_CLIENT_FAILED ready: ", ready_error)
+		quit(1)
+		return
+	if not await _wait_until(func() -> bool: return net.my_index >= 0 and net.my_index < net.lobby_players.size() and bool(net.lobby_players[net.my_index].get("ready", false)), 8000):
+		print("RECONNECT_CLIENT_FAILED ready state did not sync")
+		quit(1)
+		return
 	if not await _wait_until(func() -> bool: return net.is_client and net.game_active and not net.local_view.is_empty(), 15000):
 		print("RECONNECT_CLIENT_FAILED no game view")
 		quit(1)
@@ -79,4 +92,5 @@ func _run() -> void:
 		quit(1)
 		return
 	await create_timer(1.5).timeout
+	net.discard_saved_client_session()
 	quit(0)

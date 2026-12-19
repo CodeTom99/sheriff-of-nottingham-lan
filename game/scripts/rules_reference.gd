@@ -23,6 +23,7 @@ static func build_bbcode(options: Dictionary = {}) -> String:
 	var hand_size := int(options.get("hand_size", 6))
 	var remove_random := int(options.get("remove_random", 0))
 	var timeout_seconds := int(options.get("turn_timeout", 0))
+	var quick_game := bool(options.get("quick_game", false))
 	var parts: Array = []
 	parts.append("[color=%s]你是商人，也可能轮流当关长。把货物带进诺丁汉市场，最后资产最多的人获胜。[/color]\n" % TEXT)
 
@@ -31,7 +32,10 @@ static func build_bbcode(options: Dictionary = {}) -> String:
 	parts.append("[color=%s][b]2. 装袋[/b][/color]　所有商人同时把 1–5 张手牌放进自己的袋子，封袋后不能更改。\n" % TEXT)
 	parts.append("[color=%s][b]3. 申报[/b][/color]　从关长左边开始，每人申报一种合法货物，数量必须等于袋中卡片数（1–5）；种类可以撒谎。\n" % TEXT)
 	parts.append("[color=%s][b]4. 检查[/b][/color]　关长逐一处理袋子：接受贿赂、直接放行，或开袋检查。\n" % TEXT)
-	parts.append("[color=%s][b]5. 回合结束[/b][/color]　关长完成结算，所有人补牌；轮到下一位关长。3 人局每人当 3 次关长，4–5 人局每人当 2 次。\n" % TEXT)
+	if quick_game:
+		parts.append("[color=%s][b]5. 回合结束[/b][/color]　关长完成结算，所有人补牌；轮到下一位关长。[b]本局为快速局：每人只当 1 次关长。[/b]\n" % TEXT)
+	else:
+		parts.append("[color=%s][b]5. 回合结束[/b][/color]　关长完成结算，所有人补牌；轮到下一位关长。3 人局每人当 3 次关长，4–5 人局每人当 2 次。\n" % TEXT)
 
 	parts.append(_head("检查结果"))
 	parts.append("[color=%s]袋子放行：[/color]合法货物公开放进摊位；违禁品只公开数量、保持种类保密。\n" % GREEN)
@@ -69,6 +73,8 @@ static func build_bbcode(options: Dictionary = {}) -> String:
 		active.append("开局随机移除 %d 张牌" % remove_random)
 	if timeout_seconds > 0:
 		active.append("行动限时 %d 秒" % timeout_seconds)
+	if quick_game:
+		active.append("快速局（每人只当 1 次关长）")
 	if active.is_empty():
 		parts.append("基础版规则（未启用可选规则）。\n")
 	else:

@@ -1,6 +1,8 @@
 # Godot 4.8 Windows x64 独立导出说明
 
-> 最后更新：2026-12-19 15:09（Asia/Shanghai） · 状态：**成功** · 版本：1.1.0.0
+> **v1.2.0 最新导出（2026-12-19 16:55 +08:00）**：`SheriffLAN.exe` 112,798,432 B，SHA-256 `837aa67f2d8e33173da732559b1a1cacd1172344215309c59cef724f74a32d79`；release DLL 555,008 B，SHA-256 `3c5d957d18218b59dc591ee5f2212691484a7cffde52099d334def26446ee120`；FileVersion/ProductVersion **1.2.0.0**。自动验证通过：`--headless --quit-after 30` 退出 0；窗口 UIA 检测到**首次启动的 9 页新手教学并点击“跳过”**，随后走通 创建房间 → 皇家货物/七张手牌/随机移除 10 张 → 2 电脑 → 开始游戏 → 牌桌（第 1 / 9 轮、牌堆 121 张），并确认加载 release GDExtension。完整数据见 §12。下方 §1–§11 保留为 v1.1.0 历史记录。
+>
+> 最后更新：2026-12-19 16:58（Asia/Shanghai） · 状态：**成功** · 版本：1.2.0.0
 >
 > 最终导出 2026-12-19 15:07:54 +08:00，已包含 lead 15:05:02 对 `game_table.gd` 的运行时修复
 > （`_maybe_show_first_rules` 等视图到达后再弹首次规则）；15:06 与 15:07 各重导一次，以最终 15:07:54 结果为准。
@@ -13,16 +15,16 @@
 | 项目 | 结果 |
 |---|---|
 | 导出模式 | Windows Desktop / **Release** / x86_64 |
-| 最终导出时间 | **2026-12-19 15:07:54 +08:00**（源码：`game_table.gd` mtime 15:05:02，其余运行时脚本更早） |
-| 导出产物 | `dist/standalone/SheriffLAN.exe`（112,667,080 B，SHA-256 `c7ef43eb…1f55f`） |
-| 必需 sidecar | `dist/standalone/ndh_native.windows.template_release.x86_64.dll`（554,496 B，SHA-256 `0d1e7c84…a2862`） |
-| 包合计 | **113,221,576 B**（exe + 必需 DLL） |
+| 最终导出时间 | **2026-12-19 16:55:47 +08:00**（v1.2.0；v1.1 的 15:07:54 记录见 §12/历史） |
+| 导出产物 | `dist/standalone/SheriffLAN.exe`（**112,798,432 B**，SHA-256 `837aa67f…2d79`） |
+| 必需 sidecar | `dist/standalone/ndh_native.windows.template_release.x86_64.dll`（**555,008 B**，SHA-256 `3c5d957d…e120`） |
+| 包合计 | **113,353,440 B**（exe + 必需 DLL） |
 | PCK | **已内嵌**于 exe（`binary_format/embed_pck=true`，文件尾 `GDPC` trailer 确认），没有单独 `.pck` |
-| 版本资源 | FileVersion/ProductVersion `1.1.0.0`；ProductName `SheriffLAN`；CompanyName `NDH Private LAN`；Copyright `Private fan edition - non-official, not for sale.` |
+| 版本资源 | FileVersion/ProductVersion **`1.2.0.0`**；ProductName `SheriffLAN`；CompanyName `NDH Private LAN`；Copyright `Private fan edition - non-official, not for sale.` |
 | 图标 | `tools/app_icon.ico`（256/128/64/48/32/16 六帧）已写入 exe；从最终 exe 提取出 32×32 图标确认 |
 | 导出模板 | 官方 `4.8.stable` 的 `windows_release_x86_64.exe`（104,544,768 B，SHA-256 `582330ed…f9eb`） |
 | 模板位置 | `%APPDATA%\Godot\export_templates\4.8.stable\` |
-| 验证 | ① `--headless --quit-after 30` 主菜单启动 exit 0 无错误；② 窗口化 UI 自动测试走完 主菜单→创建房间→Royal Goods+七张手牌+随机移除 10 张→2 电脑→开始游戏→牌桌（`第 1 / 9 轮`、`牌堆 · 121 张`）；③ 进程模块确认加载 release GDExtension DLL；④ 只复制 exe 的负向测试确认会报“无法加载规则模块 NDHGameCore” |
+| 验证 | ① `--headless --quit-after 30` 主菜单启动 exit 0 无错误；② 窗口 UIA 检测到首次教学并点“跳过”，再走完 主菜单→创建房间→Royal Goods+七张手牌+随机移除 10 张→2 电脑→开始游戏→牌桌（`第 1 / 9 轮`、`牌堆 · 121 张`）；③ 进程模块确认加载 release GDExtension DLL；④ 只复制 exe 的负向测试见 v1.1 历史记录（v1.2 仍要求同目录 DLL） |
 
 **最重要的分发要求：`SheriffLAN.exe` 与 `ndh_native.windows.template_release.x86_64.dll` 必须放在同一目录一起分发。**
 PCK/游戏数据是单文件内嵌的，但 GDExtension 动态库不能从 PCK 加载；Godot 会把它复制到 exe 旁边。
@@ -174,7 +176,7 @@ im.save("tools/app_icon.ico", format="ICO",
 | `debug/export_console_wrapper` | `1` | 仅 Debug 生成 console 包装器；Release 不生成（发布只有 1 个 exe + 1 DLL） |
 | `application/modify_resources` | `true` | 写 PE 资源（图标/版本信息） |
 | `application/icon` | `../tools/app_icon.ico` | 多尺寸 ico（见 §4） |
-| `application/file_version` / `product_version` | `1.1.0.0` | 4 段版本号，Windows 版本资源；`project.godot` 没有 `config/version`，以这里为准 |
+| `application/file_version` / `product_version` | `1.2.0.0` | 4 段版本号，Windows 版本资源；`project.godot` 没有 `config/version`，以这里为准（v1.1 时为 1.1.0.0） |
 | `application/company_name` | `NDH Private LAN` | |
 | `application/product_name` | `SheriffLAN` | |
 | `application/file_description` | `Sheriff of Nottingham - Private LAN Edition` | |
@@ -183,7 +185,7 @@ im.save("tools/app_icon.ico", format="ICO",
 | `application/export_angle` / `export_d3d12` | `0` / `0` | Auto；本工程用 GL Compatibility 渲染器 |
 | `ssh_remote_deploy/enabled` | `false` | 未启用远程部署 |
 
-版本号升级方式：同时改 `application/file_version` 与 `application/product_version`（四段、不能带 `-`），重跑 `tools/export.ps1`，检查输出里的 `Version info` 与 `verification-release.txt`。本次已从 1.0.0.0 升到 **1.1.0.0** 并重新导出。
+版本号升级方式：同时改 `application/file_version` 与 `application/product_version`（四段、不能带 `-`），重跑 `tools/export.ps1`，检查输出里的 `Version info` 与 `verification-release.txt`。v1.1 从 1.0.0.0 升到 1.1.0.0；v1.2 已升到 **1.2.0.0** 并重新导出（见 §12）。
 
 ## 6. 一键导出与自动验证：`tools/export.ps1`
 
@@ -219,6 +221,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\export.ps1
 > `tools/export.ps1` 必须保存为 **UTF-8 with BOM**：Win PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI，导致中文 UIA 名称/正则解析乱码并报语法错误。若编辑后保存丢失 BOM，请用 `Set-Content -Encoding UTF8` 重新保存。
 
 ## 7. 验证证据
+
+> 本节 7.1–7.6 及 §1–§6、§8–§11 的数值/哈希为 **v1.1.0 历史记录**；v1.2.0 的最新导出与验证见 §12。
 
 最终导出/验证时间：**2026-12-19 15:07:54 +08:00**（已含 lead 15:05:02 的 `game_table.gd` 首次规则修复）。原始记录在 `dist/standalone/logs/verification-release.txt`、`ui-smoke-evidence.txt`、`export-release.log` 等。
 
@@ -369,3 +373,35 @@ Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
 - 删除导出时 Godot 自动生成的 `game/assets/art/**/*.png.import`（18）与 `game/scripts/*.gd.uid`（10）；未触碰原有 tracked 的 `*.uid`（如 `ndh_native.gdextension.uid`、`tests/test_extension.gd.uid`）。
 - 最终收尾：按 lead 要求用 15:05:02 的最终 `game_table.gd` 重导（15:06 一次；清 `.godot/exported` 缓存后 15:07:54 最终一次）；更新 `SHA256SUMS.txt`、`README.txt`、`logs/`、`screenshots/` 与本文；再次删除再生的 18 个 `.import` + 10 个 `.uid`。`.godot/exported`（忽略缓存）被重建；`.godot/imported` 等忽略缓存有刷新。
 - 未修改：`game/scripts/**`、`game/scenes/**`、`game/assets/art/**` 的 PNG 内容、`game/project.godot`、`game/ndh_native.gdextension`、`native/**`、`README.md`、`docs/**`。未 commit/push。
+
+## 12. v1.2.0 重新导出与验证（2026-12-19 16:55）
+
+### 12.1 产物
+
+| 项目 | 值 |
+|---|---|
+| 导出时间 | 2026-12-19 16:55:47 +08:00（Asia/Shanghai） |
+| 版本资源 | FileVersion/ProductVersion **1.2.0.0**；ProductName `SheriffLAN`；CompanyName `NDH Private LAN` |
+| `dist/standalone/SheriffLAN.exe` | **112,798,432 B**；SHA-256 `837aa67f2d8e33173da732559b1a1cacd1172344215309c59cef724f74a32d79` |
+| release DLL | **555,008 B**；SHA-256 `3c5d957d18218b59dc591ee5f2212691484a7cffde52099d334def26446ee120` |
+| exe + DLL | **113,353,440 B** |
+| 内嵌 PCK | 是（`binary_format/embed_pck=true`） |
+| 模板 | 官方 4.8.stable `windows_release_x86_64.exe`（未变） |
+| 验证日志 | `dist/standalone/logs/verification-release.txt` 等 |
+
+### 12.2 自动验证结果
+
+- `--headless --quit-after 30` 退出码 0，无错误；仅有缺失 `.uid` 的文件系统重建提示（见下）。
+- **窗口 UIA（`--accessibility always`）**：首次启动时检测到 9 页新手教学遮罩，并成功通过 UIA 点击“跳过”；随后：
+  `创建房间` → 勾选 `皇家货物` / `七张手牌` / `随机移除 10 张`（摘要匹配）→ `添加电脑玩家` ×2（3/5，含 2 电脑）→ `开始游戏` → 牌桌出现（`第 1 / 9 轮`、`牌堆 · 121 张`）→ 确认加载 `ndh_native.windows.template_release.x86_64.dll`。
+- 这同时验证了 v1.2 的**首次教学自动弹出 + 跳过**路径与主菜单/大厅（ScrollContainer/房间密码/准备）在新导出中可被 UIA 操作；房主 + 2 电脑自动 ready，开始按钮直接可用。
+- 说明：UIA 启动的独立 exe 与编辑器共用 `%APPDATA%\Godot\app_userdata\诺丁汉警长 · 私人局域网版` 用户目录；导出验证会写入 `tutorial_seen.cfg`/`tutorial_seen_v2`/`tips_seen_v1` 与临时 `host_session.json`。发布前已删除这些验证残留，保证玩家首次启动仍会看到教学。
+- Godot 导出时对 `display_options.gd`/`ui_kit.gd` 报 “Missing .uid file … re-created from cache”；导出结束后生成的 69 个 `.uid` 与 18 个 `.import` 已按 v1.1 约定清理（它们本来就被 `.gitignore` 忽略）。PCK 已构建完成；运行时 `uid://` 找不到时会回退文本路径（仅有 warning，功能正常）。
+
+### 12.3 v1.2 验证流水
+
+- C++：`checks=8905 failures=0`。
+- 无界面回归：**27 passed, 0 failed, 157.9 s**（21 单进程 + 6 多进程；含 `net_v12_room_resume` 5 场景与 `resume_ui_e2e`）。
+- 窗口截图：v1.2 共 18 张（01–18）；新增 14–18 = 设置、教学 2 页、战绩、语音设置；`docs/images/` 同步 15 张。
+- 独立 exe 与 release DLL 重新生成并完成上述 UIA 验证。
+- 真实双机 + 真实麦克风仍需按 `docs/two-machine-test.md` 人工验收；未实现观战/中途加入/房主迁移/Promo 卡（详见 README 当前限制）。

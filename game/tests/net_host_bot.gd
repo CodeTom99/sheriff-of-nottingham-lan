@@ -26,7 +26,7 @@ func _run() -> void:
 	while Time.get_ticks_msec() - start_ms < 90000:
 		await create_timer(0.05).timeout
 		if not started:
-			if net.lobby_players.size() >= WANT_PLAYERS:
+			if net.lobby_players.size() >= WANT_PLAYERS and net.all_humans_ready():
 				var start_error: String = net.start_game()
 				if start_error == "":
 					started = true

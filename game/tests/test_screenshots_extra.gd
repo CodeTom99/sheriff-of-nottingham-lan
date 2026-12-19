@@ -58,11 +58,11 @@ func _run() -> void:
 	view["round"] = view.get("total_rounds", 10)
 	view["game_over"] = {
 		"scoreboard": [
-			{"player": 2, "rank": 1, "gold": 58, "goods_value": 43, "bonus": 20, "total": 121, "legal_count": 12, "contraband_count": 1, "stand": [4, 3, 2, 3, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]},
-			{"player": 0, "rank": 2, "gold": 41, "goods_value": 39, "bonus": 30, "total": 110, "legal_count": 13, "contraband_count": 2, "stand": [3, 3, 3, 4, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
-			{"player": 1, "rank": 3, "gold": 50, "goods_value": 31, "bonus": 15, "total": 96, "legal_count": 10, "contraband_count": 1, "stand": [2, 2, 2, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
-			{"player": 4, "rank": 4, "gold": 47, "goods_value": 26, "bonus": 10, "total": 83, "legal_count": 8, "contraband_count": 0, "stand": [2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
-			{"player": 3, "rank": 5, "gold": 36, "goods_value": 21, "bonus": 0, "total": 57, "legal_count": 7, "contraband_count": 1, "stand": [1, 2, 2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]},
+			{"player": 2, "rank": 1, "gold": 58, "goods_value": 43, "bonus": 20, "total": 121, "legal_count": 12, "contraband_count": 1, "stand": [4, 3, 2, 3, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], "bonuses": [{"role": "king", "type": 2, "amount": 15}, {"role": "queen", "type": 3, "amount": 5}]},
+			{"player": 0, "rank": 2, "gold": 41, "goods_value": 39, "bonus": 30, "total": 110, "legal_count": 13, "contraband_count": 2, "stand": [3, 3, 3, 4, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], "bonuses": [{"role": "king", "type": 0, "amount": 20}, {"role": "queen", "type": 1, "amount": 10}]},
+			{"player": 1, "rank": 3, "gold": 50, "goods_value": 31, "bonus": 15, "total": 96, "legal_count": 10, "contraband_count": 1, "stand": [2, 2, 2, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], "bonuses": [{"role": "king", "type": 1, "amount": 15}]},
+			{"player": 4, "rank": 4, "gold": 47, "goods_value": 26, "bonus": 10, "total": 83, "legal_count": 8, "contraband_count": 0, "stand": [2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "bonuses": [{"role": "queen", "type": 0, "amount": 10}]},
+			{"player": 3, "rank": 5, "gold": 36, "goods_value": 21, "bonus": 0, "total": 57, "legal_count": 7, "contraband_count": 1, "stand": [1, 2, 2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], "bonuses": []},
 		],
 		"winners": [2],
 	}

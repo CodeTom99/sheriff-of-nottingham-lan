@@ -71,6 +71,8 @@ static func format_event(event: Dictionary, names: Array) -> String:
 					tags.append("七张手牌")
 				if int(start_options.get("remove_random", 0)) > 0:
 					tags.append("随机移除 %d 张" % int(start_options.get("remove_random", 0)))
+				if bool(start_options.get("quick_game", false)):
+					tags.append("快速局")
 				if not tags.is_empty():
 					start_text += " 可选规则：" + "、".join(tags) + "。"
 			return start_text

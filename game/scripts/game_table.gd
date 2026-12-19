@@ -5,6 +5,7 @@ extends Control
 const Kit = preload("res://scripts/ui_kit.gd")
 const LogFormatter = preload("res://scripts/log_formatter.gd")
 const RulesReference = preload("res://scripts/rules_reference.gd")
+const ProfileOverlay = preload("res://scripts/profile_overlay.gd")
 const TIPS_SEEN_PATH := "user://tips_seen_v1"
 
 const PHASE_NAMES := {
@@ -35,6 +36,16 @@ var _notice_until_ms := 0
 var _notice_is_error := true
 var _offer_dialog_requested := false
 var _rules_overlay: Control
+var _sfx_script = null
+var _log_sfx_seen := -1
+var _last_timer_second := -1
+var _game_over_sfx_played := false
+var _profile_store_script = null
+var _profile_game_serial := 0
+var _profile_phase_was_game_over := false
+var _profile_recorded_key := ""
+var _new_achievements_for_modal: Array = []
+var _voice_settings_overlay: Control
 
 var _round_label: Label
 var _phase_label: Label
@@ -105,7 +116,12 @@ func _ready() -> void:
 	_view = Net.local_view.duplicate(true)
 	if not _view.is_empty():
 		_my_index = int(_view.get("you", Net.my_index))
+		var initial_log: Variant = _view.get("log", [])
+		if initial_log is Array:
+			_log_sfx_seen = (initial_log as Array).size()
 		_update_timer_from_view(_view)
+		_handle_game_over_sfx()
+		_update_profile_recording()
 		_render_all()
 	_update_reconnect_overlay(Net.is_reconnecting(), Net.get_reconnect_message())
 	call_deferred("_maybe_show_first_rules")
@@ -127,15 +143,27 @@ func _process(_delta: float) -> void:
 	if bool(_net_meta().get("paused", false)) or Net.is_reconnecting():
 		_timer_label.text = "限时 %ds（暂停）" % int(ceil(_timer_remaining_ms / 1000.0))
 		_timer_label.add_theme_color_override("font_color", Kit.MUTED)
+		_last_timer_second = -1
 		return
 	var elapsed := Time.get_ticks_msec() - _timer_anchor_ms
 	var remaining: int = maxi(0, _timer_remaining_ms - elapsed)
 	_timer_label.text = "限时 %ds" % int(ceil(remaining / 1000.0))
 	_timer_label.add_theme_color_override("font_color", Kit.RED if remaining <= 10000 else Kit.GOLD_BRIGHT)
+	if remaining > 0 and remaining <= 10000:
+		var second := int(ceil(remaining / 1000.0))
+		if second != _last_timer_second:
+			_last_timer_second = second
+			_play_sfx("timer")
+	else:
+		_last_timer_second = -1
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if Net.is_reconnecting():
+		return
+	if _voice_settings_overlay != null and is_instance_valid(_voice_settings_overlay):
+		return
+	if has_node("ProfileOverlay"):
 		return
 	if event.is_action_pressed("voice_ptt"):
 		Voice.set_ptt(true)
@@ -368,6 +396,10 @@ func _setup_voice_ui() -> void:
 	row.add_child(_voice_ptt_button)
 	_voice_ptt_button.button_down.connect(_on_ptt_down)
 	_voice_ptt_button.button_up.connect(_on_ptt_up)
+	var voice_settings_button := Kit.make_button("语音设置", "ghost")
+	voice_settings_button.custom_minimum_size = Vector2(80, 38)
+	row.add_child(voice_settings_button)
+	voice_settings_button.pressed.connect(_open_voice_settings)
 	_voice_mic_check = CheckBox.new()
 	_voice_mic_check.text = "静音自己"
 	_voice_mic_check.toggled.connect(_on_mic_muted_toggled)
@@ -377,6 +409,22 @@ func _setup_voice_ui() -> void:
 	_voice_deafen_check.toggled.connect(_on_deafen_toggled)
 	box.add_child(_voice_deafen_check)
 	box.add_child(Kit.make_label("按住 V 或按住按钮说话；只在牌桌内启用，声级按局域网设计。", 12, Kit.MUTED, true))
+
+
+func _open_voice_settings() -> void:
+	if _voice_settings_overlay != null and is_instance_valid(_voice_settings_overlay):
+		return
+	if has_node("/root/Voice"):
+		Voice.release_ptt()
+	var script_res = load("res://scripts/voice_settings_overlay.gd")
+	if script_res == null:
+		_set_action_notice("语音设置模块未能加载。", true)
+		return
+	_voice_settings_overlay = script_res.call("show_overlay", self, Callable(self, "_on_voice_settings_closed"))
+
+
+func _on_voice_settings_closed() -> void:
+	_voice_settings_overlay = null
 
 
 func _on_ptt_down() -> void:
@@ -507,7 +555,107 @@ func _on_view_updated(view: Dictionary) -> void:
 	_view = view
 	_my_index = int(view.get("you", _my_index))
 	_update_timer_from_view(view)
+	_play_log_sfx()
+	_handle_game_over_sfx()
+	_update_profile_recording()
 	_render_all()
+
+
+func _play_sfx(event: String) -> void:
+	if _sfx_script == null:
+		_sfx_script = load("res://scripts/sfx.gd")
+	if _sfx_script != null:
+		_sfx_script.call("play", event)
+
+
+func _play_log_sfx() -> void:
+	var entries: Variant = _view.get("log", [])
+	if not (entries is Array):
+		return
+	var arr: Array = entries
+	if _log_sfx_seen < 0:
+		_log_sfx_seen = arr.size()
+		return
+	if arr.size() < _log_sfx_seen:
+		_log_sfx_seen = 0
+	for index in range(_log_sfx_seen, arr.size()):
+		_sfx_for_event(arr[index])
+	_log_sfx_seen = arr.size()
+
+
+func _sfx_for_event(event: Variant) -> void:
+	if not (event is Dictionary):
+		return
+	var kind := str(event.get("event", ""))
+	var actor := int(event.get("player", -1))
+	match kind:
+		"market_draw":
+			if actor == _my_index:
+				_play_sfx("discard" if _counts_total(event.get("set_aside", [])) > 0 else "select")
+		"bag_loaded":
+			if actor == _my_index:
+				_play_sfx("seal")
+		"declared":
+			if actor == _my_index:
+				_play_sfx("declare")
+		"target_selected":
+			if int(event.get("sheriff", -1)) == _my_index:
+				_play_sfx("select")
+		"bag_passed":
+			if bool(event.get("bribed", false)):
+				_play_sfx("coin")
+			elif actor == _my_index or int(event.get("sheriff", -1)) == _my_index:
+				_play_sfx("pass")
+		"bag_inspected":
+			if int(event.get("sheriff", -1)) == _my_index:
+				_play_sfx("inspect")
+		"payment":
+			if int(event.get("from", -1)) == _my_index or int(event.get("to", -1)) == _my_index:
+				_play_sfx("coin")
+		"debt_paid":
+			if int(event.get("from", -1)) == _my_index or int(event.get("to", -1)) == _my_index:
+				_play_sfx("coin")
+
+
+func _handle_game_over_sfx() -> void:
+	if _phase() != "game_over":
+		_game_over_sfx_played = false
+		return
+	if _game_over_sfx_played:
+		return
+	_game_over_sfx_played = true
+	var winners: Variant = _view.get("game_over", {}).get("winners", [])
+	var won := winners is Array and (winners as Array).has(_my_index)
+	_play_sfx("win" if won else "lose")
+
+
+func _update_profile_recording() -> void:
+	var is_over := _phase() == "game_over"
+	if not is_over:
+		_profile_phase_was_game_over = false
+		_profile_recorded_key = ""
+		_new_achievements_for_modal = []
+		return
+	if not _profile_phase_was_game_over:
+		_profile_phase_was_game_over = true
+		_profile_game_serial += 1
+		_profile_recorded_key = ""
+		_new_achievements_for_modal = []
+	if not _profile_recorded_key.is_empty():
+		return
+	if OS.get_cmdline_args().has("--script"):
+		return
+	if _profile_store_script == null:
+		_profile_store_script = load("res://scripts/profile_store.gd")
+	if _profile_store_script == null:
+		return
+	var key := "%d|%d|%d" % [Time.get_unix_time_from_system(), _my_index, _profile_game_serial]
+	_profile_recorded_key = key
+	var unlocked: Variant = _profile_store_script.call("record_game", _view, _my_index, key)
+	if unlocked is Array:
+		_new_achievements_for_modal = unlocked
+	else:
+		_new_achievements_for_modal = []
 
 
 func _on_action_error(message: String) -> void:
@@ -1402,6 +1550,10 @@ func _open_game_over_modal() -> void:
 		player_cell.add_child(name_label)
 		var goods_label := Kit.make_label("货物：" + Kit.card_counts_text(row.get("stand", [])), 13, Kit.MUTED, true)
 		player_cell.add_child(goods_label)
+		var bonus_text := _bonus_detail_text(row)
+		if not bonus_text.is_empty():
+			var bonus_label := Kit.make_label(bonus_text, 13, Kit.GOLD_DIM, true)
+			player_cell.add_child(bonus_label)
 		var values := [
 			int(row.get("gold", 0)),
 			int(row.get("goods_value", 0)),
@@ -1413,7 +1565,18 @@ func _open_game_over_modal() -> void:
 			label.custom_minimum_size = Vector2(widths[index + 2], 0)
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			line.add_child(label)
-	outer.add_child(Kit.make_label("平手时依次比较合法货物数量、违禁品数量。", 14, Kit.MUTED, true))
+	if not _new_achievements_for_modal.is_empty():
+		var unlocked_names: Array = []
+		for entry in _new_achievements_for_modal:
+			if entry is Dictionary:
+				unlocked_names.append(str(entry.get("title", entry.get("name", entry.get("id", "成就")))))
+			else:
+				unlocked_names.append(str(entry))
+		outer.add_child(Kit.make_label("新成就解锁：" + " · ".join(unlocked_names), 14, Kit.GOLD_BRIGHT, true))
+	var finish_note := "平手时依次比较合法货物数量、违禁品数量。"
+	if bool(_options().get("use_royal_goods", false)):
+		finish_note += " 奖励明细中的国王/王后奖励已计入 Royal Goods 的“计为”折算。"
+	outer.add_child(Kit.make_label(finish_note, 14, Kit.MUTED, true))
 
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 10)
@@ -1435,7 +1598,35 @@ func _open_game_over_modal() -> void:
 	var menu := Kit.make_button("返回主菜单", "ghost")
 	buttons.add_child(menu)
 	menu.pressed.connect(_leave_to_menu)
+	var stats_button := Kit.make_button("查看战绩", "ghost")
+	buttons.add_child(stats_button)
+	stats_button.pressed.connect(_open_profile_overlay)
 	_modal_end(outer, buttons)
+
+
+func _open_profile_overlay() -> void:
+	if has_node("ProfileOverlay"):
+		return
+	ProfileOverlay.show_overlay(self)
+
+
+func _bonus_detail_text(row: Dictionary) -> String:
+	if not row.has("bonuses"):
+		return ""
+	var bonuses: Variant = row.get("bonuses", [])
+	if not (bonuses is Array) or (bonuses as Array).is_empty():
+		return "奖励：无国王/王后奖励"
+	var parts: Array = []
+	for entry in bonuses:
+		if not (entry is Dictionary):
+			continue
+		var goods := int(entry.get("type", -1))
+		var goods_name: String = Kit.CARD_NAMES_CN[goods] if goods >= 0 and goods < Kit.CARD_NAMES_CN.size() else "?"
+		var role := "国王" if str(entry.get("role", "")) == "king" else "王后"
+		parts.append("%s%s +%d" % [goods_name, role, int(entry.get("amount", 0))])
+	if parts.is_empty():
+		return "奖励：无国王/王后奖励"
+	return "奖励：" + " · ".join(parts)
 
 
 func _leave_to_menu() -> void:

@@ -44,7 +44,7 @@ func _run() -> void:
 	var clicked := false
 	while Time.get_ticks_msec() < start_deadline:
 		await create_timer(0.05).timeout
-		if not clicked and net.lobby_players.size() >= 3:
+		if not clicked and net.lobby_players.size() >= 3 and net.all_humans_ready():
 			lobby._on_start_pressed()
 			clicked = true
 		if clicked and net.game_active:
