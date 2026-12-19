@@ -27,7 +27,7 @@ func _sync() -> void:
 func _pass_market(player: int) -> void:
 	_act(player, {
 		"type": "market",
-		"set_aside": [0, 0, 0, 0, 0, 0, 0, 0],
+		"set_aside": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"take_pile_0": 0,
 		"take_pile_1": 0,
 		"discard_pile": 0,
@@ -38,7 +38,7 @@ func _pass_market(player: int) -> void:
 func _load_one(player: int) -> void:
 	var view := _parse(core.call("get_view", player))
 	var hand: Array = view["players"][player]["hand"]
-	var cards := [0, 0, 0, 0, 0, 0, 0, 0]
+	var cards := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	for type in range(hand.size()):
 		if int(hand[type]) > 0:
 			cards[type] = 1

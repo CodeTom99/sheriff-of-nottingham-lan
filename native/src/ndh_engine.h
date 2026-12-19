@@ -11,10 +11,10 @@
 namespace ndh {
 
 using json = nlohmann::json;
-using Counts = std::array<int, 8>;
 
 constexpr int kMaxPlayers = 5;
-constexpr int kTypeCount = 8;
+constexpr int kTypeCount = 15;
+using Counts = std::array<int, kTypeCount>;
 
 enum CardType : int {
 	APPLE = 0,
@@ -25,6 +25,13 @@ enum CardType : int {
 	MEAD = 5,
 	SILK = 6,
 	CROSSBOW = 7,
+	GREEN_APPLE = 8,
+	GOLDEN_APPLE = 9,
+	GOUDA_CHEESE = 10,
+	BLEU_CHEESE = 11,
+	RYE_BREAD = 12,
+	PUMPERNICKEL_BREAD = 13,
+	ROYAL_ROOSTER = 14,
 };
 
 enum class Phase {
@@ -45,6 +52,9 @@ struct CardDef {
 	int count_4p;
 	int king_bonus;
 	int queen_bonus;
+	bool royal;
+	int count_as_type;
+	int count_as_count;
 };
 
 extern const std::array<CardDef, kTypeCount> kCardDefs;
@@ -115,7 +125,7 @@ private:
 	void shuffle_draw_pile();
 	int draw_from_deck();
 	void reshuffle_from_discards();
-	void draw_to_six(int player_id, int *drawn_out);
+	void draw_to_hand_size(int player_id, int *drawn_out);
 	void add_to_pile(int pile, const Counts &cards);
 	bool pile_has_cards() const;
 
@@ -159,6 +169,7 @@ private:
 	json player_view(int id, int viewer_id) const;
 	json log_json() const;
 	int total_stand_goods(int player) const;
+	int effective_legal_count(int player, int legal_type) const;
 	int goods_value(int player) const;
 	int legal_card_count(int player) const;
 	int contraband_card_count(int player) const;
@@ -181,6 +192,8 @@ private:
 	Phase phase_ = Phase::Market;
 	bool started_ = false;
 	bool use_royal_goods_ = false;
+	int hand_size_ = 6;
+	int remove_random_ = 0;
 
 	std::vector<int> draw_pile_;
 	std::array<std::vector<int>, 2> discard_piles_;

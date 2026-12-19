@@ -20,8 +20,8 @@ func _run() -> void:
 	var view: Dictionary = net._parse_json(core.call("get_view", 0))
 	view["phase"] = "inspection"
 	view["players"][0]["gold"] = 0
-	view["players"][0]["stand"] = [1, 0, 0, 2, 1, 0, 0, 0]
-	view["players"][0]["contraband"] = [1, 0, 0, 0]
+	view["players"][0]["stand"] = [1, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	view["players"][0]["contraband"] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	view["players"][0]["contraband_count"] = 1
 	view["players"][0]["legal"] = [1, 0, 0, 2]
 	view["inspection"] = {"target": -1, "unresolved": [2], "offer": null}
@@ -50,7 +50,7 @@ func _run() -> void:
 	var goods: Array = table._pay_goods_from_spins()
 	print("auto_goods=", goods, " validation='", table._validate_pay_goods(goods), "'")
 	print("summary=", table._pay_summary_label.text.replace("\n", " | "))
-	var invalid := [1, 0, 0, 0, 0, 0, 0, 0]
+	var invalid := [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	print("invalid_validation='", table._validate_pay_goods(invalid), "'")
 	print("DONE")
 	quit(0)

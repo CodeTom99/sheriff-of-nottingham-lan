@@ -58,11 +58,11 @@ func _run() -> void:
 	view["round"] = view.get("total_rounds", 10)
 	view["game_over"] = {
 		"scoreboard": [
-			{"player": 2, "rank": 1, "gold": 58, "goods_value": 43, "bonus": 20, "total": 121, "legal_count": 12, "contraband_count": 1, "stand": [4, 3, 2, 3, 0, 0, 1, 0]},
-			{"player": 0, "rank": 2, "gold": 41, "goods_value": 39, "bonus": 30, "total": 110, "legal_count": 13, "contraband_count": 2, "stand": [3, 3, 3, 4, 1, 1, 0, 0]},
-			{"player": 1, "rank": 3, "gold": 50, "goods_value": 31, "bonus": 15, "total": 96, "legal_count": 10, "contraband_count": 1, "stand": [2, 2, 2, 4, 0, 1, 0, 0]},
-			{"player": 4, "rank": 4, "gold": 47, "goods_value": 26, "bonus": 10, "total": 83, "legal_count": 8, "contraband_count": 0, "stand": [2, 2, 2, 2, 0, 0, 0, 0]},
-			{"player": 3, "rank": 5, "gold": 36, "goods_value": 21, "bonus": 0, "total": 57, "legal_count": 7, "contraband_count": 1, "stand": [1, 2, 2, 2, 0, 0, 1, 0]},
+			{"player": 2, "rank": 1, "gold": 58, "goods_value": 43, "bonus": 20, "total": 121, "legal_count": 12, "contraband_count": 1, "stand": [4, 3, 2, 3, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]},
+			{"player": 0, "rank": 2, "gold": 41, "goods_value": 39, "bonus": 30, "total": 110, "legal_count": 13, "contraband_count": 2, "stand": [3, 3, 3, 4, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+			{"player": 1, "rank": 3, "gold": 50, "goods_value": 31, "bonus": 15, "total": 96, "legal_count": 10, "contraband_count": 1, "stand": [2, 2, 2, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+			{"player": 4, "rank": 4, "gold": 47, "goods_value": 26, "bonus": 10, "total": 83, "legal_count": 8, "contraband_count": 0, "stand": [2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+			{"player": 3, "rank": 5, "gold": 36, "goods_value": 21, "bonus": 0, "total": 57, "legal_count": 7, "contraband_count": 1, "stand": [1, 2, 2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]},
 		],
 		"winners": [2],
 	}
@@ -76,8 +76,8 @@ func _run() -> void:
 	pay_view["phase"] = "inspection"
 	pay_view["game_over"] = null
 	pay_view["players"][1]["gold"] = 0
-	pay_view["players"][1]["stand"] = [1, 0, 0, 2, 1, 0, 0, 0]
-	pay_view["players"][1]["contraband"] = [1, 0, 0, 0]
+	pay_view["players"][1]["stand"] = [1, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+	pay_view["players"][1]["contraband"] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	pay_view["players"][1]["contraband_count"] = 1
 	pay_view["players"][1]["legal"] = [1, 0, 0, 2]
 	pay_view["pending"] = {

@@ -24,6 +24,8 @@
 - 客户端无法看到其他玩家的手牌、未公开的袋中内容和违禁品类型。
 - 客户端没有规则副本，只发送操作请求；所有操作由房主核心验证。
 - `DisplayOptions`（GDScript autoload）管理画面设置：帧率模式（跟随显示器/60 FPS/无上限）、全屏开关、F11 快捷键和 `user://display_options.cfg` 持久化。
+- 电脑玩家是房主本地的 `BotBrain`（`RefCounted`，无场景树依赖），同样只拿自己的过滤视图决策，再走与真人相同的 `apply_action` 路径；不会读取其他座位的隐藏信息，也不参与语音连接。
+- 断线重连使用秘密座位令牌（每名真人客户端加入时生成 32 位十六进制随机 token 并发给房主，不广播给其他玩家）。房主在 60 秒宽限期内保留座位、暂停对局与计时；同 token 重连后恢复原索引和视图。房主可手动暂停/继续；宽限期满则回大厅并移除该座位。
 
 ## 目录
 
@@ -37,11 +39,13 @@
 │  │  ├─ lobby.tscn
 │  │  └─ game_table.tscn
 │  ├─ scripts/
-│  │  ├─ net.gd                   LAN 会话、大厅、视图同步
+│  │  ├─ net.gd                   LAN 会话、大厅、视图同步、AI 驱动、断线重连、暂停/超时
+│  │  ├─ bot_brain.gd             AI 决策模块（三档难度、纯视图驱动）
 │  │  ├─ voice.gd                 游戏内语音
 │  │  ├─ display_options.gd       帧率、全屏与 F11 设置
-│  │  ├─ ui_kit.gd                主题、控件、卡牌显示
+│  │  ├─ ui_kit.gd                主题、控件、卡牌显示（15 种卡）
 │  │  ├─ log_formatter.gd         游戏事件 → 中文日志
+│  │  ├─ rules_reference.gd       共享规则速查/新手提示弹层
 │  │  ├─ main_menu.gd
 │  │  ├─ lobby.gd
 │  │  └─ game_table.gd
@@ -65,10 +69,13 @@
 
 - 每个动作都是 JSON：`{"type": "market" | "load_bag" | "declare" | "select_target" | "offer" | "accept_offer" | "inspect" | "pass" | "cancel_target" | "pay_debt" | "end_round", ...}`。
 - 核心方法：
-  - `start_game(config_json)`：配置为 `{"players": [...], "seed": 可选, "starting_sheriff": 可选, "use_royal_goods": false}`。
+  - `start_game(config_json)`：配置为 `{"players": [...], "seed": 可选, "starting_sheriff": 可选, "use_royal_goods": false, "hand_size": 6, "remove_random": 0}`；`hand_size` 仅 6/7，`remove_random` 仅 0/10（也接受 bool）。
   - `apply_action(player_id, action_json)`。
-  - `get_view(viewer_id)`：返回仅该玩家可见的完整界面状态与公开日志。
-  - `get_catalog()`：静态卡牌数据。
+  - `get_view(viewer_id)`：返回仅该玩家可见的完整界面状态与公开日志，根上带 `options:{use_royal_goods, hand_size, remove_random}`。所有 counts 数组长度恒为 15（`legal` 是长度 4 的公开合法货物计数）；`contraband` 仅本人/终局时为长度 15 的数组，0..3 槽恒 0。
+  - `get_catalog()`：静态卡牌数据，恒为 15 种；新增 `royal`、`count_as_type`、`count_as_count` 字段。
+- 启用 Royal Goods 时，所有涉及数量的校验都使用 15 槽（`market.set_aside`、`load_bag.cards`、`offer.stand_goods/bag_goods`、`pay_debt.goods` 等）；8 长度数组会被核心拒绝。
+- King/Queen 用“合法实体卡 + Royal 折算值”判定；`legal_count` 只算合法实体卡，`contraband_count` 含 Royal 实体卡，`goods_value` 含 Royal 面值。
+- 日志包含 `game_start.options` 与 `random_remove:{event,count}`（仅数量，不泄露牌型）。
 - `get_view()` 依据观察者过滤：
   - 手牌：只有本人可见；
   - 未申报的袋子：本人可见，其他人只看得到“已装袋”；
@@ -87,15 +94,21 @@
 - 房主最多接受 4 个客户端连接（共 5 人）。
 - 大厅和操作使用可靠 RPC，语音使用不可靠 RPC。
 - 关键 RPC：
-  - 客户端 → 房主：`_request_join(player_name)`、`_request_action(action)`、`Voice._voice_to_server(seq, data)`。
-  - 房主 → 客户端（按人发送）：`_client_lobby_state(state)`、`_client_game_started()`、`_client_view(view)`、`_client_action_error(message)`。
-  - 房主 → 所有客户端：`_client_force_lobby(reason)`、`_client_voice_packet(speaker, seq, data)`。
+  - 客户端 → 房主：`_request_join(player_name, token)`、`_request_rejoin(token)`、`_request_action(action)`、`_notify_voluntary_leave()`、`Voice._voice_to_server(seq, data)`。
+  - 房主 → 客户端（按人发送）：`_client_lobby_state(state)`、`_client_game_started()`、`_client_view(view)`、`_client_action_error(message)`、`_client_rejoin_ok(seat)`、`_client_rejoin_failed(reason)`。
+  - 房主 → 所有客户端：`_client_force_lobby(reason)`、`_client_host_closing()`、`_client_voice_packet(speaker, seq, data)`。
 - 玩家顺序：房主固定为索引 0，其他玩家按加入顺序为 1..4；规则核心中玩家索引与大厅顺序一致。
+- 大厅可包含房主本地添加的电脑玩家（`is_bot: true, bot_difficulty: 0..2`，`peer_id: 0`）；总座位数仍为 3–5。真人客户端加入时的 token 只保存在房主 `_join_tokens` 中，`_client_lobby_state` 不包含 token。
 - 房主开始游戏时创建 `NDHGameCore`，随后每次状态变化后为所有玩家重新生成视图：房主本机直接读取，其他玩家各自收到自己的视图。
+- 视图额外带 `bots` 布尔数组和 `net` 元数据：`{paused, pause_reason, timeout_seconds, remaining_ms, disconnected}`，用于暂停横幅、倒计时和重连 UI；倒计时在客户端本地按 `remaining_ms` 递减。
 - 玩家断线：
   - 大厅内：移除玩家并同步大厅；
-  - 对局中：除终局结算界面外，所有剩余玩家返回大厅；
-  - 房主离开：客户端回到主菜单。
+  - 对局中：把该座位记入 `_disconnected_indices`、自动暂停（AI 与限时都冻结）、广播带暂停元数据的视图；60 秒内同 token 重连则恢复原索引/`peer_id`、取消暂停并继续计时；宽限期满则移除该座位并返回大厅（向全部客户端发 `_client_force_lobby`）；
+  - 主动离开游戏：客户端先发 `_notify_voluntary_leave`，房主立即回大厅；房主离开：先发 `_client_host_closing`，客户端回主菜单；
+  - 终局后掉线：直接从大厅移除，不再等待重连。
+- 房主暂停/继续：`set_host_paused()` 冻结/恢复行动限时、AI 时间表和客户端倒计时；暂停期间拒绝操作请求与本地操作，关闭出价/抵债弹窗，继续后按剩余时间恢复。
+- 行动限时：`game_options.turn_timeout`（0=关闭，30/60/90/120 秒；测试可用更短值）。每次有效行动/阶段推进后重置；到期由房主遍历玩家，用 `BotBrain.decide(该玩家自己的过滤视图)` 生成合法动作并应用，避免卡局。AI 做关长时会给人类目标留几秒报价时间，再用 `bot_sheriff_offer_grace_ms` 继续。
+- AI 调度：`Net._process` 每 `ai_step_delay_ms` 扫描电脑座位；行动后重置计时；没有可行动作时在等待人类或 AI 关长的一次等待周期后再次轮询。`bot_brain.gd` 的 `decide(view, my_index)` 对非当前行动者返回 `{}`，对非法/非本人视图也拒绝。
 
 完整 JSON 字段可对照 `net.gd`、`game_table.gd` 与规则核心的 `get_view()`。
 
@@ -120,10 +133,11 @@
 
 - 全部界面由 GDScript 在运行时构建，采用深色木质 + 羊皮纸 + 金色的统一主题（`ui_kit.gd`）。
 - 三个场景：
-  1. `main_menu.tscn`：昵称、端口、创建/加入。
-  2. `lobby.tscn`：玩家列表、房间地址、复制地址、开始/离开。
-  3. `game_table.tscn`：玩家席位、市场弃牌堆、阶段操作区、手牌、日志、语音面板和弹窗。
-- 弹窗包括：出价、抵债、终局结算。
+  1. `main_menu.tscn`：昵称、端口、创建/加入、玩法速查、帧率/全屏。
+  2. `lobby.tscn`：玩家列表（含电脑）、房间地址、复制地址、规则选项（皇家货物/七张手牌/随机移除 10 张/行动限时）、电脑难度与添加/移除、开始/离开；5 人满座或地址较多时自动纵向滚动。
+  3. `game_table.tscn`：玩家席位、市场弃牌堆、阶段操作区、手牌、日志、语音面板、倒计时、规则/暂停按钮、断线重连遮罩和弹窗。
+- 弹窗包括：出价、抵债、终局结算；规则速查/首次进入的新手提示使用独立全屏弹层（`rules_reference.gd`，`z_index=100`）。首次进入牌桌且用户目录没有 `tips_seen_v1` 时自动弹出；自动化脚本（`--script`）不会自动弹，避免干扰截图测试。
+- 牌桌顶部显示当前可选规则、行动限时倒计时、房主“暂停/继续”按钮和“规则/离开牌桌”按钮；暂停或等待重连时操作区显示原因，关闭已有弹窗并拒绝操作；客户端断线时显示重连遮罩，可返回主菜单。
 - 卡面使用 `res://assets/art/cards/<id>.png`；缺失时会显示文字占位卡，便于开发。
 - 卡图、卡背、桌面背景和应用图标由 `ui_kit.runtime_texture()` 直接读取 PNG 文件并生成 mipmap，不依赖 Godot 的导入缓存，因此替换 PNG 后不需要重新导入项目；卡图和背景使用 `TEXTURE_FILTER_LINEAR_WITH_MIPMAPS`。
 - 默认窗口为 1600×900；主菜单可选“跟随显示器（垂直同步）/60 FPS（省电）/无上限（关闭垂直同步）”，F11 在任意界面切换全屏。
@@ -142,15 +156,35 @@
 ```powershell
 cd native
 python -m SCons target=template_debug -j 8
+python -m SCons target=template_release -j 8
 ```
 
-产物会安装到 `game/bin/windows/ndh_native.windows.template_debug.x86_64.dll`。
+两种产物分别安装到 `game/bin/windows/ndh_native.windows.template_debug.x86_64.dll` 与 `...template_release.x86_64.dll`；独立导出使用 release 版，编辑器/测试默认用 debug 版。
 
 在另一台机器上重建时，需要自行准备 Godot 4.8、Python + SCons 和 MSVC；godot-cpp（4.8 API 文件）和 nlohmann/json 已随仓库保存。
 
+### Windows 独立导出
+
+- 预设：`game/export_presets.cfg`；图标：`tools/app_icon.ico`（由 `app_icon.png` 生成）。
+- 脚本：`tools/export.ps1`，调用 `Godot --headless --path game --export-release <preset> dist/standalone/SheriffLAN.exe`。
+- 需要本机安装 Godot 4.8 Windows 导出模板（`%APPDATA%\Godot\export_templates\4.8.stable\windows_release_x86_64.exe` 等）。模板下载地址、校验与重导步骤见 `tools/export-notes.md`。
+- 产物为 `dist/standalone/SheriffLAN.exe`（独立运行，不需 Godot 编辑器；release 库由 `.gdextension` 的 release 条目加载）。
+- 打包脚本 `tools/package.ps1` 生成 `dist/SheriffLAN.zip`（编辑器运行时 + 项目）；独立 exe 走 `tools/export.ps1`。
+
+### CI
+
+- `.github/workflows/ci.yml`：Ubuntu 上编译并运行纯 C++ 规则测试；Windows 上下载 Godot 4.8 editor，运行 `tools/run_headless_tests.ps1`（GDExtension 加载、UI/规则/皇家货物/BotBrain 自对弈、单机/暂停/超时、3 进程网络/UI/重连/语音 RPC 测试）。
+- 本地也可运行同一脚本：
+
+```powershell
+pwsh -NoProfile -File tools/run_headless_tests.ps1 -GodotExe 'tools\godot\Godot_v4.8-stable_win64.exe'
+```
+
+CI 不含窗口截图和真实音频设备测试，它们属于本机运行的手工/窗口测试。
+
 ## 资产与替换
 
-- 卡图路径固定为 `game/assets/art/cards/`，文件名为 `apple.png`、`cheese.png`、`bread.png`、`chicken.png`、`pepper.png`、`mead.png`、`silk.png`、`crossbow.png`，卡背为 `card_back.png`。
+- 卡图路径固定为 `game/assets/art/cards/`，基础 8 张为 `apple.png`、`cheese.png`、`bread.png`、`chicken.png`、`pepper.png`、`mead.png`、`silk.png`、`crossbow.png`；Royal Goods 7 张为 `green_apple.png`、`golden_apple.png`、`gouda_cheese.png`、`bleu_cheese.png`、`rye_bread.png`、`pumpernickel_bread.png`、`royal_rooster.png`；卡背为 `card_back.png`。卡牌索引顺序见 `ui_kit.gd` 的 `CARD_IDS`（必须与 C++ 核心一致）。
 - 全部由 `tools/art/generate_cards.py` 生成，属于原创美术。
 - `table_bg.png` 由生成器按 2560×1440 渲染（800×450 设计网格 × 3.2），适配 2560×1440 原生全屏；窗口下由 mipmap 过滤缩小显示。
 - 如要自行替换卡图，保持文件名和 400×560 比例即可；请确保有权使用替换图片。

@@ -9,6 +9,11 @@
 /tools/soak-test*/
 /tools/ui-e2e-test/
 /tools/voice-net-test/
+/tools/*-e2e/
+/tools/net-e2e/
+/tools/reconnect-e2e/
+/tools/ui-e2e/
+/tools/voice-e2e/
 /tools/*.log
 /tools/*.err
 /tools/*.html
@@ -21,6 +26,13 @@
 /.ptc-repl-*.js
 __pycache__/
 *.pyc
+
+# Godot-generated per-resource metadata and import caches (not part of the
+# baseline layout; the few files already tracked in vendored godot-cpp remain).
+*.import
+*.uid
+/game/tests/_debug_*
+/game/tests/_debug_*.uid
 
 # Godot local cache: keep only the files needed to register the GDExtension
 /game/.godot/*

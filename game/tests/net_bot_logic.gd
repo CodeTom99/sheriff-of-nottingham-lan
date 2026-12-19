@@ -3,7 +3,10 @@ extends RefCounted
 
 
 static func counts_array() -> Array:
-	return [0, 0, 0, 0, 0, 0, 0, 0]
+	var result: Array = []
+	result.resize(15)
+	result.fill(0)
+	return result
 
 
 static func next_action(view: Dictionary, my_index: int) -> Dictionary:
@@ -66,7 +69,7 @@ static func _pay_debt_action(view: Dictionary, my_index: int, pending: Dictionar
 	var goods := counts_array()
 	var legal_total := 0
 	var legal_value := 0
-	var values := [2, 3, 3, 4, 6, 7, 8, 9]
+	var values := [2, 3, 3, 4, 6, 7, 8, 9, 4, 6, 6, 9, 6, 9, 8]
 	for type in range(4):
 		legal_total += int(stand[type])
 		legal_value += int(stand[type]) * values[type]
@@ -94,13 +97,13 @@ static func _pay_debt_action(view: Dictionary, my_index: int, pending: Dictionar
 		for type in range(4):
 			goods[type] = int(stand[type])
 		var need := remaining - legal_value
-		for type in range(7, 3, -1):
+		for type in range(14, 3, -1):
 			while int(stand[type]) > int(goods[type]) and need > 0:
 				goods[type] += 1
 				need -= values[type]
 			if need <= 0:
 				break
 		if need > 0:
-			for type in range(7, 3, -1):
+			for type in range(14, 3, -1):
 				goods[type] = int(stand[type])
 	return {"type": "pay_debt", "goods": goods}

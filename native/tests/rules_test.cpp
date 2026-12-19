@@ -1,5 +1,6 @@
 #include "ndh_engine.h"
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <iostream>
@@ -106,7 +107,11 @@ static int g_failures = 0;
 	} while (0)
 
 static json zero_counts() {
-	return json::array({0, 0, 0, 0, 0, 0, 0, 0});
+	json result = json::array();
+	for (int type = 0; type < kTypeCount; ++type) {
+		result.push_back(0);
+	}
+	return result;
 }
 
 static json counts_json(std::initializer_list<std::pair<int, int>> values) {
@@ -131,6 +136,55 @@ static json start_game(Engine &engine, int count, int seed = 12345, int sheriff 
 			{"seed", seed},
 			{"starting_sheriff", sheriff},
 	});
+}
+
+static json start_game_options(Engine &engine, int count, bool use_royal_goods, int hand_size, int remove_random,
+		int seed = 12345, int sheriff = 0) {
+	return engine.start_game(json{
+			{"players", players_json(count)},
+			{"seed", seed},
+			{"starting_sheriff", sheriff},
+			{"use_royal_goods", use_royal_goods},
+			{"hand_size", hand_size},
+			{"remove_random", remove_random},
+	});
+}
+
+static int hand_total(const PlayerState &state) {
+	int total = 0;
+	for (int type = 0; type < kTypeCount; ++type) {
+		total += state.hand[type];
+	}
+	return total;
+}
+
+static json pick_counts(const PlayerState &state, int count) {
+	json result = zero_counts();
+	int remaining = count;
+	for (int type = 0; type < kTypeCount && remaining > 0; ++type) {
+		const int take = std::min(state.hand[type], remaining);
+		result[type] = take;
+		remaining -= take;
+	}
+	return result;
+}
+
+static int counts_sum(const json &counts) {
+	int total = 0;
+	for (const json &value : counts) {
+		total += value.get<int>();
+	}
+	return total;
+}
+
+static int event_index(Engine &engine, const std::string &name) {
+	const json &log = EngineTestAccess::log(engine);
+	for (size_t i = 0; i < log.size(); ++i) {
+		if (log[i].value("event", "") == name) {
+			return static_cast<int>(i);
+		}
+	}
+	return -1;
 }
 
 static bool expect_ok(const json &result, const std::string &label) {
@@ -224,8 +278,8 @@ static void reset_stands_and_gold(Engine &engine, int player_count) {
 }
 
 static void test_setup() {
-	const std::array<int, 8> expected_4p = {48, 36, 36, 24, 22, 21, 12, 5};
-	const std::array<int, 8> expected_3p = {48, 36, 0, 24, 18, 16, 9, 5};
+	const std::array<int, kTypeCount> expected_4p = {48, 36, 36, 24, 22, 21, 12, 5, 0, 0, 0, 0, 0, 0, 0};
+	const std::array<int, kTypeCount> expected_3p = {48, 36, 0, 24, 18, 16, 9, 5, 0, 0, 0, 0, 0, 0, 0};
 	for (int count = 3; count <= 5; ++count) {
 		Engine engine;
 		expect_ok(start_game(engine, count, 77, 0), "start " + std::to_string(count) + "p");
@@ -243,31 +297,29 @@ static void test_setup() {
 		CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
 		for (int player = 0; player < count; ++player) {
 			CHECK_EQ(EngineTestAccess::player(engine, player).gold, 50);
-			CHECK_EQ(EngineTestAccess::player(engine, player).hand[0] + EngineTestAccess::player(engine, player).hand[1] +
-						 EngineTestAccess::player(engine, player).hand[2] + EngineTestAccess::player(engine, player).hand[3] +
-						 EngineTestAccess::player(engine, player).hand[4] + EngineTestAccess::player(engine, player).hand[5] +
-						 EngineTestAccess::player(engine, player).hand[6] + EngineTestAccess::player(engine, player).hand[7],
-					 6);
+			CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 6);
 		}
-		const std::array<int, 8> &expected = (count == 3) ? expected_3p : expected_4p;
-		for (int type = 0; type < 8; ++type) {
+		const std::array<int, kTypeCount> &expected = (count == 3) ? expected_3p : expected_4p;
+		for (int type = 0; type < kTypeCount; ++type) {
 			CHECK_EQ(EngineTestAccess::type_total(engine, type), expected[type]);
 		}
 		CHECK(view.at("players").at(0).contains("hand"));
 		CHECK(view.at("players").at(0).at("hand").is_array());
 		CHECK(view.at("players").at(1).at("hand").is_null());
+		CHECK_EQ(view.at("players").at(0).at("hand").size(), static_cast<size_t>(kTypeCount));
+		CHECK_EQ(view.at("players").at(0).at("stand").size(), static_cast<size_t>(kTypeCount));
+		CHECK_EQ(view.at("players").at(0).at("contraband").size(), static_cast<size_t>(kTypeCount));
+		CHECK_EQ(view.at("players").at(0).at("legal").size(), static_cast<size_t>(4));
+		CHECK_EQ(view.at("options").size(), static_cast<size_t>(3));
+		CHECK_EQ(view.at("options").value("use_royal_goods", true), false);
+		CHECK_EQ(view.at("options").value("hand_size", 0), 6);
+		CHECK_EQ(view.at("options").value("remove_random", -1), 0);
 	}
 
 	Engine too_few;
 	expect_fail(start_game(too_few, 2), "2p start");
 	Engine too_many;
 	expect_fail(start_game(too_many, 6), "6p start");
-	Engine royal;
-	expect_fail(royal.start_game(json{
-			{"players", players_json(4)},
-			{"seed", 1},
-			{"use_royal_goods", true},
-	}), "royal goods unsupported");
 }
 
 static void test_market_action() {
@@ -326,16 +378,12 @@ static void test_market_action() {
 	expect_ok(engine.apply_action(2, json{
 			{"type", "market"}, {"set_aside", zero_counts()}, {"take_pile_0", 0}, {"take_pile_1", 0}, {"discard_pile", 0}}),
 			"second market pass");
-	CHECK_EQ(EngineTestAccess::player(engine, 2).hand[0] + EngineTestAccess::player(engine, 2).hand[1] +
-					 EngineTestAccess::player(engine, 2).hand[2] + EngineTestAccess::player(engine, 2).hand[3] +
-					 EngineTestAccess::player(engine, 2).hand[4] + EngineTestAccess::player(engine, 2).hand[5] +
-					 EngineTestAccess::player(engine, 2).hand[6] + EngineTestAccess::player(engine, 2).hand[7],
-			 6);
+	CHECK_EQ(hand_total(EngineTestAccess::player(engine, 2)), 6);
 	CHECK_EQ(view_of(engine, 0).value("phase", ""), std::string("load"));
 }
 
 static int first_owned_type(const PlayerState &player) {
-	for (int type = 0; type < 8; ++type) {
+	for (int type = 0; type < kTypeCount; ++type) {
 		if (player.hand[type] > 0) {
 			return type;
 		}
@@ -422,7 +470,7 @@ static void test_round_flow() {
 	CHECK_EQ(view.at("market").value("current", -1), 2);
 	for (int player = 0; player < 3; ++player) {
 		PlayerState &state = EngineTestAccess::player(engine, player);
-		CHECK_EQ(state.hand[0] + state.hand[1] + state.hand[2] + state.hand[3] + state.hand[4] + state.hand[5] + state.hand[6] + state.hand[7], 6);
+		CHECK_EQ(hand_total(state), 6);
 	}
 }
 
@@ -696,6 +744,808 @@ static void test_pay_debt_rules() {
 	CHECK_EQ(EngineTestAccess::player(engine, 0).stand[SILK], 1);
 }
 
+static void test_optional_config() {
+	// Defaults.
+	Engine defaults;
+	expect_ok(start_game(defaults, 3, 42, 0), "start default options");
+	json view = view_of(defaults, 0);
+	CHECK(view.contains("options"));
+	CHECK_EQ(view.at("options").size(), static_cast<size_t>(3));
+	CHECK_EQ(view.at("options").value("use_royal_goods", true), false);
+	CHECK_EQ(view.at("options").value("hand_size", 0), 6);
+	CHECK_EQ(view.at("options").value("remove_random", -1), 0);
+	json start_event = last_event(defaults, "game_start");
+	CHECK(start_event.is_object());
+	CHECK(start_event.contains("options"));
+	CHECK_EQ(start_event.at("options").value("use_royal_goods", true), false);
+	CHECK_EQ(start_event.at("options").value("hand_size", 0), 6);
+	CHECK_EQ(start_event.at("options").value("remove_random", -1), 0);
+	CHECK(last_event(defaults, "random_remove").is_null());
+
+	// Invalid option values are rejected before a game starts.
+	Engine invalid;
+	const json people = players_json(3);
+	auto expect_bad = [&](const json &extra, const char *label) {
+		json config = {{"players", people}, {"seed", 1}};
+		for (auto it = extra.begin(); it != extra.end(); ++it) {
+			config[it.key()] = it.value();
+		}
+		expect_fail(invalid.start_game(config), label);
+		CHECK_EQ(invalid.is_started(), false);
+	};
+	expect_bad(json{{"use_royal_goods", 1}}, "non-bool use_royal_goods");
+	expect_bad(json{{"use_royal_goods", "true"}}, "string use_royal_goods");
+	expect_bad(json{{"use_royal_goods", nullptr}}, "null use_royal_goods");
+	expect_bad(json{{"hand_size", 5}}, "hand_size 5");
+	expect_bad(json{{"hand_size", 8}}, "hand_size 8");
+	expect_bad(json{{"hand_size", 6.5}}, "hand_size float");
+	expect_bad(json{{"hand_size", "7"}}, "hand_size string");
+	expect_bad(json{{"hand_size", true}}, "hand_size bool");
+	expect_bad(json{{"remove_random", 1}}, "remove_random 1");
+	expect_bad(json{{"remove_random", 5}}, "remove_random 5");
+	expect_bad(json{{"remove_random", -10}}, "remove_random -10");
+	expect_bad(json{{"remove_random", "10"}}, "remove_random string");
+	expect_bad(json{{"remove_random", 10.0}}, "remove_random float");
+
+	// The engine is still usable after rejected configs.
+	expect_ok(start_game_options(invalid, 3, false, 6, 0, 11, 0), "start after rejected options");
+
+	// remove_random accepts booleans as aliases for 10 / 0.
+	Engine bool_true;
+	expect_ok(bool_true.start_game(json{{"players", people}, {"seed", 1}, {"starting_sheriff", 0}, {"remove_random", true}}),
+			"remove_random true");
+	CHECK_EQ(view_of(bool_true, 0).value("deck_count", -1), 118);
+	CHECK_EQ(view_of(bool_true, 0).at("options").value("remove_random", 0), 10);
+	CHECK_EQ(last_event(bool_true, "random_remove").value("count", -1), 10);
+
+	Engine bool_false;
+	expect_ok(bool_false.start_game(json{{"players", people}, {"seed", 1}, {"starting_sheriff", 0}, {"remove_random", false}}),
+			"remove_random false");
+	CHECK_EQ(view_of(bool_false, 0).value("deck_count", -1), 128);
+	CHECK_EQ(view_of(bool_false, 0).at("options").value("remove_random", -1), 0);
+	CHECK(last_event(bool_false, "random_remove").is_null());
+
+	// int 0 and int 10 behave like the default and the boolean alias.
+	Engine int_zero;
+	expect_ok(start_game_options(int_zero, 3, false, 6, 0, 1, 0), "remove_random 0");
+	CHECK_EQ(view_of(int_zero, 0).value("deck_count", -1), 128);
+	Engine int_ten;
+	expect_ok(start_game_options(int_ten, 3, false, 6, 10, 1, 0), "remove_random 10");
+	CHECK_EQ(view_of(int_ten, 0).value("deck_count", -1), 118);
+}
+
+static void test_royal_deck() {
+	const std::array<int, kTypeCount> base_4p = {48, 36, 36, 24, 22, 21, 12, 5, 0, 0, 0, 0, 0, 0, 0};
+	const std::array<int, kTypeCount> base_3p = {48, 36, 0, 24, 18, 16, 9, 5, 0, 0, 0, 0, 0, 0, 0};
+	const std::array<int, 7> royal_4p = {2, 2, 2, 1, 2, 1, 2};
+	const std::array<int, 7> royal_3p = {2, 1, 2, 0, 0, 0, 1};
+	const int royal_ids[7] = {GREEN_APPLE, GOLDEN_APPLE, GOUDA_CHEESE, BLEU_CHEESE, RYE_BREAD, PUMPERNICKEL_BREAD, ROYAL_ROOSTER};
+
+	for (int count = 3; count <= 5; ++count) {
+		Engine engine;
+		expect_ok(start_game_options(engine, count, true, 6, 0, 600 + count, 0),
+				"start royal deck " + std::to_string(count) + "p");
+		json view = view_of(engine, 0);
+		const int base_total = (count == 3) ? 156 : 204;
+		const int royal_total = (count == 3) ? 6 : 12;
+		const int built = base_total + royal_total;
+		CHECK_EQ(view.value("deck_count", -1), built - (count * 6 + 10));
+		CHECK_EQ(view.at("discard_piles").at(0).size(), 5);
+		CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
+		CHECK_EQ(view.at("options").value("use_royal_goods", false), true);
+		for (int player = 0; player < count; ++player) {
+			CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 6);
+		}
+		const std::array<int, kTypeCount> &base = (count == 3) ? base_3p : base_4p;
+		const std::array<int, 7> &royal = (count == 3) ? royal_3p : royal_4p;
+		int total_in_play = 0;
+		for (int type = 0; type < kTypeCount; ++type) {
+			const int expected = base[type] + (type >= GREEN_APPLE ? royal[type - GREEN_APPLE] : 0);
+			CHECK_EQ(EngineTestAccess::type_total(engine, type), expected);
+			total_in_play += expected;
+		}
+		CHECK_EQ(total_in_play, built);
+		for (int index = 0; index < 7; ++index) {
+			CHECK_EQ(EngineTestAccess::type_total(engine, royal_ids[index]), royal[index]);
+			CHECK_EQ(kCardDefs[royal_ids[index]].count_3p, royal_3p[index]);
+			CHECK_EQ(kCardDefs[royal_ids[index]].count_4p, royal_4p[index]);
+			CHECK_EQ(kCardDefs[royal_ids[index]].royal, true);
+			CHECK_EQ(kCardDefs[royal_ids[index]].legal, false);
+		}
+		// Base goods keep their original 3-player removal rules.
+		if (count == 3) {
+			CHECK_EQ(EngineTestAccess::type_total(engine, BREAD), 0);
+			CHECK_EQ(EngineTestAccess::type_total(engine, PEPPER), 18);
+			CHECK_EQ(EngineTestAccess::type_total(engine, MEAD), 16);
+			CHECK_EQ(EngineTestAccess::type_total(engine, SILK), 9);
+			CHECK_EQ(EngineTestAccess::type_total(engine, CROSSBOW), 5);
+		}
+	}
+
+	// Royal Goods stay out of the deck unless enabled.
+	for (int count = 3; count <= 5; ++count) {
+		Engine engine;
+		expect_ok(start_game(engine, count, 610 + count, 0), "start no-royal deck " + std::to_string(count) + "p");
+		json view = view_of(engine, 0);
+		const int base_total = (count == 3) ? 156 : 204;
+		int total_in_play = 0;
+		for (int type = 0; type < kTypeCount; ++type) {
+			const int total = EngineTestAccess::type_total(engine, type);
+			if (type >= GREEN_APPLE) {
+				CHECK_EQ(total, 0);
+			}
+			total_in_play += total;
+		}
+		CHECK_EQ(total_in_play, base_total);
+		CHECK_EQ(view.value("deck_count", -1), base_total - (count * 6 + 10));
+		CHECK_EQ(view.at("options").value("use_royal_goods", true), false);
+		CHECK(last_event(engine, "random_remove").is_null());
+	}
+
+	// remove_random=10 removes ten hidden cards after the shuffle and before
+	// opening hands/discard piles are dealt.
+	for (int count = 3; count <= 5; ++count) {
+		Engine engine;
+		expect_ok(start_game_options(engine, count, true, 6, 10, 620 + count, 0),
+				"start royal remove_random " + std::to_string(count) + "p");
+		json view = view_of(engine, 0);
+		const int built = (count == 3) ? 162 : 216;
+		CHECK_EQ(view.value("deck_count", -1), built - 10 - (count * 6 + 10));
+		CHECK_EQ(view.at("discard_piles").at(0).size(), 5);
+		CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
+		for (int player = 0; player < count; ++player) {
+			CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 6);
+		}
+		int total_in_play = 0;
+		for (int type = 0; type < kTypeCount; ++type) {
+			total_in_play += EngineTestAccess::type_total(engine, type);
+		}
+		CHECK_EQ(total_in_play, built - 10);
+		json remove_event = last_event(engine, "random_remove");
+		CHECK(remove_event.is_object());
+		CHECK_EQ(remove_event.value("count", -1), 10);
+		CHECK_EQ(remove_event.size(), static_cast<size_t>(2));
+		CHECK(!remove_event.contains("cards"));
+		CHECK(!remove_event.contains("removed"));
+		CHECK(!remove_event.contains("types"));
+		CHECK(!remove_event.contains("goods"));
+		CHECK(event_index(engine, "game_start") >= 0);
+		CHECK(event_index(engine, "game_start") < event_index(engine, "random_remove"));
+		CHECK(event_index(engine, "random_remove") < event_index(engine, "round_start"));
+	}
+
+	// remove_random works independently from Royal Goods.
+	Engine base_remove;
+	expect_ok(start_game_options(base_remove, 4, false, 6, 10, 630, 0), "start base remove_random");
+	json base_view = view_of(base_remove, 0);
+	CHECK_EQ(base_view.value("deck_count", -1), 204 - 10 - 34);
+	CHECK_EQ(base_view.at("options").value("remove_random", 0), 10);
+	CHECK_EQ(base_view.at("options").value("use_royal_goods", true), false);
+	int base_in_play = 0;
+	for (int type = 0; type < kTypeCount; ++type) {
+		base_in_play += EngineTestAccess::type_total(base_remove, type);
+	}
+	CHECK_EQ(base_in_play, 204 - 10);
+}
+
+static void test_hand_size_seven() {
+	for (int count = 3; count <= 5; ++count) {
+		Engine engine;
+		expect_ok(start_game_options(engine, count, false, 7, 0, 700 + count, 0),
+				"start hand_size 7 " + std::to_string(count) + "p");
+		json view = view_of(engine, 0);
+		CHECK_EQ(view.at("options").value("hand_size", 0), 7);
+		const int base_total = (count == 3) ? 156 : 204;
+		CHECK_EQ(view.value("deck_count", -1), base_total - count * 7 - 10);
+		CHECK_EQ(view.at("discard_piles").at(0).size(), 5);
+		CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
+		for (int player = 0; player < count; ++player) {
+			CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 7);
+		}
+	}
+
+	// A 7-card hand still sets aside at most five cards in the market.
+	Engine engine;
+	expect_ok(start_game_options(engine, 3, false, 7, 0, 710, 0), "start hand_size 7 flow");
+	json view = view_of(engine, 1);
+	CHECK_EQ(view.at("players").at(1).value("hand_count", -1), 7);
+	PlayerState &p1 = EngineTestAccess::player(engine, 1);
+	PlayerState &p2 = EngineTestAccess::player(engine, 2);
+	json six = pick_counts(p1, 6);
+	CHECK_EQ(counts_sum(six), 6);
+	expect_fail(engine.apply_action(1, json{{"type", "market"}, {"set_aside", six}, {"discard_pile", 0}}),
+			"set aside six cards with hand_size 7");
+
+	json five = pick_counts(p1, 5);
+	CHECK_EQ(counts_sum(five), 5);
+	const int deck_before = static_cast<int>(EngineTestAccess::deck(engine).size());
+	expect_ok(engine.apply_action(1, json{
+			{"type", "market"}, {"set_aside", five}, {"take_pile_0", 0}, {"take_pile_1", 0}, {"discard_pile", 0}}),
+			"set aside five cards with hand_size 7");
+	CHECK_EQ(hand_total(p1), 7);
+	CHECK_EQ(static_cast<int>(EngineTestAccess::deck(engine).size()), deck_before - 5);
+	CHECK_EQ(EngineTestAccess::discards(engine)[0].size(), 5 + 5);
+	json own = view_of(engine, 1);
+	CHECK_EQ(own.at("players").at(1).value("hand_count", -1), 7);
+	CHECK_EQ(own.at("players").at(1).at("hand").size(), static_cast<size_t>(kTypeCount));
+
+	expect_ok(engine.apply_action(2, json{
+			{"type", "market"}, {"set_aside", zero_counts()}, {"take_pile_0", 0}, {"take_pile_1", 0}, {"discard_pile", 0}}),
+			"second market pass with hand_size 7");
+	CHECK_EQ(view_of(engine, 0).value("phase", ""), std::string("load"));
+
+	const int loaded_1 = first_owned_type(p1);
+	const int loaded_2 = first_owned_type(p2);
+	CHECK(loaded_1 >= 0 && loaded_2 >= 0);
+	expect_ok(engine.apply_action(1, json{{"type", "load_bag"}, {"cards", counts_json({{loaded_1, 1}})}}),
+			"load 1 with hand_size 7");
+	expect_ok(engine.apply_action(2, json{{"type", "load_bag"}, {"cards", counts_json({{loaded_2, 1}})}}),
+			"load 2 with hand_size 7");
+	CHECK_EQ(view_of(engine, 0).value("phase", ""), std::string("declaration"));
+	expect_ok(engine.apply_action(1, json{{"type", "declare"}, {"goods", APPLE}, {"count", 1}}),
+			"declare 1 with hand_size 7");
+	expect_ok(engine.apply_action(2, json{{"type", "declare"}, {"goods", APPLE}, {"count", 1}}),
+			"declare 2 with hand_size 7");
+	CHECK_EQ(view_of(engine, 0).value("phase", ""), std::string("inspection"));
+	expect_ok(engine.apply_action(0, json{{"type", "select_target"}, {"target", 1}}), "select 1 with hand_size 7");
+	expect_ok(engine.apply_action(0, json{{"type", "pass"}}), "pass 1 with hand_size 7");
+	expect_ok(engine.apply_action(0, json{{"type", "select_target"}, {"target", 2}}), "select 2 with hand_size 7");
+	expect_ok(engine.apply_action(0, json{{"type", "pass"}}), "pass 2 with hand_size 7");
+	CHECK_EQ(view_of(engine, 0).value("phase", ""), std::string("round_end"));
+	CHECK_EQ(hand_total(EngineTestAccess::player(engine, 0)), 7);
+	CHECK_EQ(hand_total(p1), 6);
+	CHECK_EQ(hand_total(p2), 6);
+	expect_ok(engine.apply_action(0, json{{"type", "end_round"}}), "end round with hand_size 7");
+	json next = view_of(engine, 0);
+	CHECK_EQ(next.value("round", 0), 2);
+	CHECK_EQ(next.value("phase", ""), std::string("market"));
+	json draw_event = last_event(engine, "round_draw");
+	CHECK(draw_event.is_object());
+	CHECK_EQ(draw_event.at("draws").size(), static_cast<size_t>(3));
+	CHECK_EQ(draw_event.at("draws").at(0).get<int>(), 0);
+	CHECK_EQ(draw_event.at("draws").at(1).get<int>(), 1);
+	CHECK_EQ(draw_event.at("draws").at(2).get<int>(), 1);
+	for (int player = 0; player < 3; ++player) {
+		CHECK_EQ(hand_total(EngineTestAccess::player(engine, player)), 7);
+	}
+	CHECK_EQ(view_of(engine, 1).at("players").at(1).value("hand_count", -1), 7);
+}
+
+static void test_catalog_and_views() {
+	json catalog = Engine::get_catalog();
+	CHECK_EQ(catalog.value("ok", false), true);
+	CHECK_EQ(catalog.at("types").size(), static_cast<size_t>(kTypeCount));
+	struct RoyalRow {
+		int index;
+		const char *id;
+		int value;
+		int penalty;
+		int count_3p;
+		int count_4p;
+		int count_as_type;
+		int count_as_count;
+	};
+	const RoyalRow rows[] = {
+			{GREEN_APPLE, "green_apple", 4, 3, 2, 2, APPLE, 2},
+			{GOLDEN_APPLE, "golden_apple", 6, 4, 1, 2, APPLE, 3},
+			{GOUDA_CHEESE, "gouda_cheese", 6, 4, 2, 2, CHEESE, 2},
+			{BLEU_CHEESE, "bleu_cheese", 9, 5, 0, 1, CHEESE, 3},
+			{RYE_BREAD, "rye_bread", 6, 4, 0, 2, BREAD, 2},
+			{PUMPERNICKEL_BREAD, "pumpernickel_bread", 9, 5, 0, 1, BREAD, 3},
+			{ROYAL_ROOSTER, "royal_rooster", 8, 4, 1, 2, CHICKEN, 2},
+	};
+	const char *fields[] = {"id", "legal", "value", "penalty", "count_3p", "count_4p", "king_bonus", "queen_bonus",
+			"royal", "count_as_type", "count_as_count"};
+	for (int index = 0; index < kTypeCount; ++index) {
+		const json &type = catalog.at("types").at(index);
+		for (const char *field : fields) {
+			CHECK(type.contains(field));
+		}
+		const std::string expected_id = (index < 8) ? std::string(kCardDefs[index].id) : std::string(rows[index - 8].id);
+		CHECK_EQ(type.at("id").get<std::string>(), expected_id);
+		CHECK_EQ(type.value("legal", !kCardDefs[index].legal), kCardDefs[index].legal);
+		CHECK_EQ(type.value("value", -1), kCardDefs[index].value);
+		CHECK_EQ(type.value("penalty", -1), kCardDefs[index].penalty);
+		CHECK_EQ(type.value("count_3p", -1), kCardDefs[index].count_3p);
+		CHECK_EQ(type.value("count_4p", -1), kCardDefs[index].count_4p);
+		CHECK_EQ(type.value("king_bonus", -1), kCardDefs[index].king_bonus);
+		CHECK_EQ(type.value("queen_bonus", -1), kCardDefs[index].queen_bonus);
+		CHECK_EQ(type.value("royal", !kCardDefs[index].royal), kCardDefs[index].royal);
+		CHECK_EQ(type.value("count_as_type", 99), kCardDefs[index].count_as_type);
+		CHECK_EQ(type.value("count_as_count", -99), kCardDefs[index].count_as_count);
+	}
+	for (const RoyalRow &row : rows) {
+		const json &type = catalog.at("types").at(row.index);
+		CHECK_EQ(type.at("id").get<std::string>(), std::string(row.id));
+		CHECK_EQ(type.value("value", -1), row.value);
+		CHECK_EQ(type.value("penalty", -1), row.penalty);
+		CHECK_EQ(type.value("count_3p", -1), row.count_3p);
+		CHECK_EQ(type.value("count_4p", -1), row.count_4p);
+		CHECK_EQ(type.value("count_as_type", -2), row.count_as_type);
+		CHECK_EQ(type.value("count_as_count", -1), row.count_as_count);
+		CHECK_EQ(type.value("royal", false), true);
+		CHECK_EQ(type.value("legal", true), false);
+	}
+	for (int index = 0; index < 8; ++index) {
+		const json &type = catalog.at("types").at(index);
+		CHECK_EQ(type.value("royal", true), false);
+		CHECK_EQ(type.value("count_as_type", 99), -1);
+		CHECK_EQ(type.value("count_as_count", -99), 0);
+	}
+
+	// Every view exposes options and 15-slot count arrays; legal stays length 4.
+	Engine engine;
+	expect_ok(start_game_options(engine, 4, true, 7, 10, 7777, 0), "start catalog/view shape game");
+	json view = view_of(engine, 0);
+	CHECK_EQ(view.at("options").value("use_royal_goods", false), true);
+	CHECK_EQ(view.at("options").value("hand_size", 0), 7);
+	CHECK_EQ(view.at("options").value("remove_random", -1), 10);
+	CHECK_EQ(view.at("players").size(), static_cast<size_t>(4));
+	const json &own = view.at("players").at(0);
+	CHECK_EQ(own.at("hand").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(own.at("bag").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(own.at("stand").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(own.at("contraband").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(own.at("legal").size(), static_cast<size_t>(4));
+	CHECK_EQ(own.at("hand_count").get<int>(), 7);
+	for (int player = 0; player < 4; ++player) {
+		const json &pj = view.at("players").at(player);
+		CHECK_EQ(pj.at("legal").size(), static_cast<size_t>(4));
+		if (player != 0) {
+			CHECK(pj.at("hand").is_null());
+			CHECK(pj.at("bag").is_null());
+			CHECK(pj.at("stand").is_null());
+			CHECK(pj.at("contraband").is_null());
+		}
+	}
+	CHECK_EQ(view.at("discard_piles").size(), static_cast<size_t>(2));
+	CHECK_EQ(view.at("discard_piles").at(0).size(), 5);
+	CHECK_EQ(view.at("discard_piles").at(1).size(), 5);
+	CHECK_EQ(view.at("market").at("queue").size(), 3);
+	CHECK_EQ(view.at("declaration").at("queue").size(), 0);
+	CHECK(view.at("inspection").at("offer").is_null());
+	CHECK(view.at("pending").is_null());
+	CHECK(!view.contains("game_over"));
+	for (int viewer = 0; viewer < 4; ++viewer) {
+		json viewer_view = view_of(engine, viewer);
+		CHECK_EQ(viewer_view.at("options").size(), static_cast<size_t>(3));
+		CHECK_EQ(viewer_view.at("options").value("hand_size", 0), 7);
+		CHECK_EQ(viewer_view.at("options").value("use_royal_goods", false), true);
+		CHECK_EQ(viewer_view.at("options").value("remove_random", -1), 10);
+	}
+}
+
+static void test_royal_inspection() {
+	const int royal_ids[7] = {GREEN_APPLE, GOLDEN_APPLE, GOUDA_CHEESE, BLEU_CHEESE, RYE_BREAD, PUMPERNICKEL_BREAD, ROYAL_ROOSTER};
+	for (int royal : royal_ids) {
+		Engine engine;
+		expect_ok(start_game_options(engine, 3, true, 6, 0, 800, 0), "start royal confiscation");
+		reset_for_inspection(engine, 3, 0, 1);
+		PlayerState &merchant = EngineTestAccess::player(engine, 1);
+		PlayerState &sheriff = EngineTestAccess::player(engine, 0);
+		merchant.bag.fill(0);
+		merchant.bag[royal] = 1;
+		merchant.bag_locked = true;
+		merchant.declared = true;
+		merchant.declared_type = APPLE;
+		merchant.declared_count = 1;
+		merchant.resolved = false;
+		merchant.gold = 50;
+		merchant.stand.fill(0);
+		sheriff.gold = 50;
+		sheriff.stand.fill(0);
+		const size_t before = EngineTestAccess::discards(engine)[0].size();
+		expect_ok(engine.apply_action(0, json{{"type", "select_target"}, {"target", 1}}), "royal confiscation select");
+		expect_ok(engine.apply_action(0, json{{"type", "inspect"}, {"discard_pile", 0}}), "royal confiscation inspect");
+		CHECK_EQ(merchant.gold, 50 - kCardDefs[royal].penalty);
+		CHECK_EQ(sheriff.gold, 50 + kCardDefs[royal].penalty);
+		CHECK_EQ(merchant.stand[royal], 0);
+		CHECK_EQ(merchant.stand[APPLE], 0);
+		CHECK_EQ(EngineTestAccess::discards(engine)[0].size(), before + 1);
+		json event = last_event(engine, "bag_inspected");
+		CHECK(event.is_object());
+		CHECK_EQ(event.value("truthful", true), false);
+		CHECK_EQ(event.value("fine", -1), kCardDefs[royal].penalty);
+		CHECK_EQ(event.at("confiscated").at(royal).get<int>(), 1);
+		CHECK_EQ(event.at("confiscated").size(), static_cast<size_t>(kTypeCount));
+		CHECK_EQ(event.at("contents").size(), static_cast<size_t>(kTypeCount));
+		CHECK_EQ(event.at("kept").size(), static_cast<size_t>(kTypeCount));
+	}
+
+	// Declared legal goods stay with the merchant; the hidden Royal Good is confiscated.
+	Engine mixed;
+	expect_ok(start_game_options(mixed, 3, true, 6, 0, 801, 0), "start mixed royal inspection");
+	reset_for_inspection(mixed, 3, 0, 1);
+	PlayerState &mixed_merchant = EngineTestAccess::player(mixed, 1);
+	PlayerState &mixed_sheriff = EngineTestAccess::player(mixed, 0);
+	mixed_merchant.bag.fill(0);
+	mixed_merchant.bag[APPLE] = 1;
+	mixed_merchant.bag[GOUDA_CHEESE] = 1;
+	mixed_merchant.bag_locked = true;
+	mixed_merchant.declared = true;
+	mixed_merchant.declared_type = APPLE;
+	mixed_merchant.declared_count = 2;
+	mixed_merchant.resolved = false;
+	mixed_merchant.gold = 50;
+	mixed_merchant.stand.fill(0);
+	mixed_sheriff.gold = 50;
+	mixed_sheriff.stand.fill(0);
+	const size_t mixed_before = EngineTestAccess::discards(mixed)[1].size();
+	expect_ok(mixed.apply_action(0, json{{"type", "select_target"}, {"target", 1}}), "mixed royal select");
+	expect_ok(mixed.apply_action(0, json{{"type", "inspect"}, {"discard_pile", 1}}), "mixed royal inspect");
+	CHECK_EQ(mixed_merchant.stand[APPLE], 1);
+	CHECK_EQ(mixed_merchant.stand[GOUDA_CHEESE], 0);
+	CHECK_EQ(mixed_merchant.gold, 46);
+	CHECK_EQ(mixed_sheriff.gold, 54);
+	CHECK_EQ(EngineTestAccess::discards(mixed)[1].size(), mixed_before + 1);
+	CHECK_EQ(EngineTestAccess::discards(mixed)[0].size(), 5);
+	json mixed_event = last_event(mixed, "bag_inspected");
+	CHECK_EQ(mixed_event.value("fine", -1), 4);
+	CHECK_EQ(mixed_event.at("kept").at(APPLE).get<int>(), 1);
+	CHECK_EQ(mixed_event.at("confiscated").at(GOUDA_CHEESE).get<int>(), 1);
+
+	// Passing a bag with Royal Goods: self view exposes a 15-slot contraband
+	// array with legal slots zeroed, and scoring counts the royal face value.
+	Engine pass_engine;
+	expect_ok(start_game_options(pass_engine, 3, true, 6, 0, 802, 0), "start royal pass");
+	reset_for_inspection(pass_engine, 3, 0, 1);
+	PlayerState &pass_merchant = EngineTestAccess::player(pass_engine, 1);
+	PlayerState &pass_sheriff = EngineTestAccess::player(pass_engine, 0);
+	pass_merchant.bag.fill(0);
+	pass_merchant.bag[APPLE] = 1;
+	pass_merchant.bag[GOUDA_CHEESE] = 1;
+	pass_merchant.bag[GOLDEN_APPLE] = 1;
+	pass_merchant.bag_locked = true;
+	pass_merchant.declared = true;
+	pass_merchant.declared_type = APPLE;
+	pass_merchant.declared_count = 3;
+	pass_merchant.resolved = false;
+	pass_merchant.gold = 50;
+	pass_merchant.stand.fill(0);
+	pass_sheriff.gold = 50;
+	pass_sheriff.stand.fill(0);
+	expect_ok(pass_engine.apply_action(0, json{{"type", "select_target"}, {"target", 1}}), "royal pass select");
+	expect_ok(pass_engine.apply_action(0, json{{"type", "pass"}}), "royal pass");
+	CHECK_EQ(pass_merchant.stand[APPLE], 1);
+	CHECK_EQ(pass_merchant.stand[GOUDA_CHEESE], 1);
+	CHECK_EQ(pass_merchant.stand[GOLDEN_APPLE], 1);
+	CHECK_EQ(pass_merchant.passed, true);
+	CHECK_EQ(pass_merchant.gold, 50);
+	json self_view = view_of(pass_engine, 1);
+	const json &me = self_view.at("players").at(1);
+	CHECK_EQ(me.at("stand").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(me.at("contraband").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(me.at("legal").size(), static_cast<size_t>(4));
+	CHECK_EQ(me.at("contraband").at(APPLE).get<int>(), 0);
+	CHECK_EQ(me.at("contraband").at(CHEESE).get<int>(), 0);
+	CHECK_EQ(me.at("contraband").at(GOUDA_CHEESE).get<int>(), 1);
+	CHECK_EQ(me.at("contraband").at(GOLDEN_APPLE).get<int>(), 1);
+	CHECK_EQ(me.at("legal").at(APPLE).get<int>(), 1);
+	CHECK_EQ(me.at("legal").at(CHEESE).get<int>(), 0);
+	CHECK_EQ(me.at("legal_count").get<int>(), 1);
+	CHECK_EQ(me.at("contraband_count").get<int>(), 2);
+	CHECK_EQ(me.at("stand_revealed").get<bool>(), true);
+	json public_view = view_of(pass_engine, 2);
+	const json &pub = public_view.at("players").at(1);
+	CHECK(pub.at("stand").is_null());
+	CHECK(pub.at("contraband").is_null());
+	CHECK_EQ(pub.at("contraband_count").get<int>(), 2);
+	CHECK_EQ(pub.at("legal_count").get<int>(), 1);
+	CHECK_EQ(pub.at("legal").at(APPLE).get<int>(), 1);
+	json passed_event = last_event(pass_engine, "bag_passed");
+	CHECK(passed_event.is_object());
+	CHECK_EQ(passed_event.value("revealed_contraband_count", -1), 2);
+	CHECK_EQ(passed_event.at("revealed_legal").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(passed_event.at("revealed_legal").at(APPLE).get<int>(), 1);
+	CHECK_EQ(passed_event.at("revealed_legal").at(GOLDEN_APPLE).get<int>(), 0);
+	json scores = EngineTestAccess::scores(pass_engine);
+	CHECK_EQ(score_for(scores, 1, "goods_value"), 14);
+	CHECK_EQ(score_for(scores, 1, "legal_value"), 2);
+	CHECK_EQ(score_for(scores, 1, "contraband_value"), 12);
+	CHECK_EQ(score_for(scores, 1, "legal_count"), 1);
+	CHECK_EQ(score_for(scores, 1, "contraband_count"), 2);
+	CHECK_EQ(score_for(scores, 1, "bonus"), 35);
+	CHECK_EQ(score_for(scores, 1, "total"), 99);
+
+	// Royal Goods cannot be declared as legal goods.
+	Engine declare_engine;
+	expect_ok(start_game_options(declare_engine, 3, true, 6, 0, 803, 0), "start royal declare test");
+	expect_ok(declare_engine.apply_action(1, json{{"type", "market"}, {"set_aside", zero_counts()}, {"discard_pile", 0}}),
+			"royal declare market 1");
+	expect_ok(declare_engine.apply_action(2, json{{"type", "market"}, {"set_aside", zero_counts()}, {"discard_pile", 0}}),
+			"royal declare market 2");
+	CHECK_EQ(view_of(declare_engine, 0).value("phase", ""), std::string("load"));
+	PlayerState &d1 = EngineTestAccess::player(declare_engine, 1);
+	PlayerState &d2 = EngineTestAccess::player(declare_engine, 2);
+	const int d1_type = first_owned_type(d1);
+	const int d2_type = first_owned_type(d2);
+	CHECK(d1_type >= 0 && d2_type >= 0);
+	expect_ok(declare_engine.apply_action(1, json{{"type", "load_bag"}, {"cards", counts_json({{d1_type, 1}})}}),
+			"royal declare load 1");
+	expect_ok(declare_engine.apply_action(2, json{{"type", "load_bag"}, {"cards", counts_json({{d2_type, 1}})}}),
+			"royal declare load 2");
+	CHECK_EQ(view_of(declare_engine, 0).value("phase", ""), std::string("declaration"));
+	expect_fail(declare_engine.apply_action(1, json{{"type", "declare"}, {"goods", GOUDA_CHEESE}, {"count", 1}}),
+			"declare gouda cheese");
+	expect_fail(declare_engine.apply_action(1, json{{"type", "declare"}, {"goods", GREEN_APPLE}, {"count", 1}}),
+			"declare green apple");
+	CHECK_EQ(view_of(declare_engine, 0).value("phase", ""), std::string("declaration"));
+	expect_ok(declare_engine.apply_action(1, json{{"type", "declare"}, {"goods", APPLE}, {"count", 1}}),
+			"declare legal good after royal rejection");
+}
+
+static void test_royal_bribe() {
+	Engine engine;
+	expect_ok(start_game_options(engine, 3, true, 6, 0, 810, 0), "start royal bribe");
+	reset_for_inspection(engine, 3, 0, 1);
+	PlayerState &merchant = EngineTestAccess::player(engine, 1);
+	PlayerState &sheriff = EngineTestAccess::player(engine, 0);
+	merchant.gold = 20;
+	merchant.stand.fill(0);
+	merchant.stand[APPLE] = 1;
+	merchant.stand[GOUDA_CHEESE] = 1;
+	merchant.bag.fill(0);
+	merchant.bag[APPLE] = 1;
+	merchant.bag[GREEN_APPLE] = 1;
+	merchant.bag[BLEU_CHEESE] = 1;
+	merchant.bag_locked = true;
+	merchant.declared = true;
+	merchant.declared_type = APPLE;
+	merchant.declared_count = 3;
+	merchant.resolved = false;
+	sheriff.gold = 30;
+	sheriff.stand.fill(0);
+
+	expect_ok(engine.apply_action(0, json{{"type", "select_target"}, {"target", 1}}), "royal bribe select");
+	expect_fail(engine.apply_action(1, json{
+			{"type", "offer"}, {"gold", 0}, {"stand_goods", counts_json({{GOUDA_CHEESE, 2}})}, {"bag_goods", zero_counts()}}),
+			"offer more royal stand goods than held");
+	expect_fail(engine.apply_action(1, json{
+			{"type", "offer"}, {"gold", 0}, {"stand_goods", zero_counts()}, {"bag_goods", counts_json({{GOLDEN_APPLE, 4}})}}),
+			"offer too many royal bag cards");
+	expect_ok(engine.apply_action(1, json{
+			{"type", "offer"},
+			{"gold", 3},
+			{"stand_goods", counts_json({{GOUDA_CHEESE, 1}})},
+			{"bag_goods", counts_json({{GREEN_APPLE, 1}, {BLEU_CHEESE, 1}})},
+	}), "valid royal offer");
+	json offer_view = view_of(engine, 0);
+	CHECK(offer_view.at("inspection").at("offer").is_object());
+	CHECK_EQ(offer_view.at("inspection").at("offer").at("stand_goods").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(offer_view.at("inspection").at("offer").at("bag_goods").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(offer_view.at("inspection").at("offer").at("stand_goods").at(GOUDA_CHEESE).get<int>(), 1);
+
+	expect_ok(engine.apply_action(0, json{{"type", "accept_offer"}}), "accept royal offer");
+	CHECK_EQ(merchant.gold, 17);
+	CHECK_EQ(sheriff.gold, 33);
+	CHECK_EQ(merchant.stand[GOUDA_CHEESE], 0);
+	CHECK_EQ(sheriff.stand[GOUDA_CHEESE], 1);
+	CHECK_EQ(sheriff.stand[GREEN_APPLE], 1);
+	CHECK_EQ(sheriff.stand[BLEU_CHEESE], 1);
+	CHECK_EQ(merchant.stand[GREEN_APPLE], 0);
+	CHECK_EQ(merchant.stand[BLEU_CHEESE], 0);
+	CHECK_EQ(merchant.stand[APPLE], 2);
+	CHECK_EQ(merchant.stand[CHEESE], 0);
+	CHECK_EQ(merchant.passed, true);
+	json passed = last_event(engine, "bag_passed");
+	CHECK(passed.is_object());
+	CHECK_EQ(passed.value("bribed", false), true);
+	CHECK_EQ(passed.at("bribe").at("stand_goods").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(passed.at("bribe").at("bag_goods_promised").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(passed.at("bribe").at("bag_goods_paid").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(passed.at("bribe").at("bag_goods_paid").at(GREEN_APPLE).get<int>(), 1);
+	CHECK_EQ(passed.at("bribe").at("bag_goods_paid").at(BLEU_CHEESE).get<int>(), 1);
+	CHECK_EQ(passed.at("bribe").at("bag_goods_promised").at(GREEN_APPLE).get<int>(), 1);
+	CHECK_EQ(passed.at("bribe").at("bag_goods_paid").at(GOLDEN_APPLE).get<int>(), 0);
+	CHECK_EQ(passed.at("bribe").at("stand_goods").at(GOUDA_CHEESE).get<int>(), 1);
+	CHECK_EQ(passed.at("revealed_legal").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(passed.at("revealed_legal").at(APPLE).get<int>(), 1);
+	CHECK_EQ(passed.value("revealed_contraband_count", -1), 0);
+
+	// A Royal Good can be offered from the stand; an imaginary Royal promise is not paid.
+	reset_for_inspection(engine, 3, 0, 1);
+	PlayerState &merchant2 = EngineTestAccess::player(engine, 1);
+	PlayerState &sheriff2 = EngineTestAccess::player(engine, 0);
+	merchant2.gold = 20;
+	merchant2.stand.fill(0);
+	merchant2.stand[ROYAL_ROOSTER] = 1;
+	merchant2.bag.fill(0);
+	merchant2.bag[APPLE] = 1;
+	merchant2.bag[GREEN_APPLE] = 1;
+	merchant2.bag_locked = true;
+	merchant2.declared = true;
+	merchant2.declared_type = APPLE;
+	merchant2.declared_count = 2;
+	merchant2.resolved = false;
+	sheriff2.gold = 30;
+	sheriff2.stand.fill(0);
+	expect_ok(engine.apply_action(0, json{{"type", "select_target"}, {"target", 1}}), "royal stand bribe select");
+	expect_ok(engine.apply_action(1, json{
+			{"type", "offer"}, {"gold", 0},
+			{"stand_goods", counts_json({{ROYAL_ROOSTER, 1}})},
+			{"bag_goods", counts_json({{GOLDEN_APPLE, 1}})}}),
+			"royal stand offer with imaginary bag promise");
+	expect_ok(engine.apply_action(0, json{{"type", "accept_offer"}}), "accept royal stand offer");
+	CHECK_EQ(sheriff2.stand[ROYAL_ROOSTER], 1);
+	CHECK_EQ(sheriff2.stand[GOLDEN_APPLE], 0);
+	CHECK_EQ(merchant2.stand[ROYAL_ROOSTER], 0);
+	CHECK_EQ(merchant2.stand[APPLE], 1);
+	CHECK_EQ(merchant2.stand[GREEN_APPLE], 1);
+	CHECK_EQ(merchant2.gold, 20);
+	json fake_passed = last_event(engine, "bag_passed");
+	CHECK_EQ(fake_passed.at("bribe").at("bag_goods_promised").at(GOLDEN_APPLE).get<int>(), 1);
+	CHECK_EQ(fake_passed.at("bribe").at("bag_goods_paid").at(GOLDEN_APPLE).get<int>(), 0);
+	CHECK_EQ(fake_passed.value("revealed_contraband_count", -1), 1);
+	CHECK_EQ(fake_passed.at("revealed_legal").at(APPLE).get<int>(), 1);
+}
+
+static void test_royal_debt() {
+	Engine engine;
+	expect_ok(start_game_options(engine, 3, true, 6, 0, 900, 0), "start royal debt");
+	EngineTestAccess::set_phase(engine, Phase::RoundEnd);
+	EngineTestAccess::set_sheriff(engine, 0);
+	reset_stands_and_gold(engine, 3);
+	PlayerState &debtor = EngineTestAccess::player(engine, 1);
+	PlayerState &creditor = EngineTestAccess::player(engine, 0);
+	debtor.stand[APPLE] = 1;
+	debtor.stand[GOUDA_CHEESE] = 1;
+	debtor.stand[GREEN_APPLE] = 1;
+	PendingPayment &pending = EngineTestAccess::pending(engine);
+	pending = PendingPayment{};
+	pending.active = true;
+	pending.debtor = 1;
+	pending.creditor = 0;
+	pending.remaining = 10;
+	pending.purpose = PaymentPurpose::InspectionFine;
+
+	expect_fail(engine.apply_action(1, json{{"type", "pay_debt"}, {"goods", counts_json({{GOUDA_CHEESE, 1}, {GREEN_APPLE, 1}})}}),
+			"royal debt without legal goods");
+	expect_fail(engine.apply_action(1, json{{"type", "pay_debt"}, {"goods", counts_json({{APPLE, 1}, {GOUDA_CHEESE, 1}})}}),
+			"royal debt partial contraband");
+	expect_ok(engine.apply_action(1, json{{"type", "pay_debt"},
+										  {"goods", counts_json({{APPLE, 1}, {GOUDA_CHEESE, 1}, {GREEN_APPLE, 1}})}}),
+			"royal debt full payment");
+	CHECK(!pending.active);
+	CHECK_EQ(debtor.stand[APPLE], 0);
+	CHECK_EQ(debtor.stand[GOUDA_CHEESE], 0);
+	CHECK_EQ(debtor.stand[GREEN_APPLE], 0);
+	CHECK_EQ(creditor.stand[APPLE], 1);
+	CHECK_EQ(creditor.stand[GOUDA_CHEESE], 1);
+	CHECK_EQ(creditor.stand[GREEN_APPLE], 1);
+	json debt_event = last_event(engine, "debt_paid");
+	CHECK(debt_event.is_object());
+	CHECK_EQ(debt_event.at("goods").size(), static_cast<size_t>(kTypeCount));
+	CHECK_EQ(debt_event.at("goods").at(GOUDA_CHEESE).get<int>(), 1);
+	CHECK_EQ(debt_event.at("goods").at(GREEN_APPLE).get<int>(), 1);
+
+	// When the stand's legal goods cover the debt, Royal Goods cannot be added.
+	debtor.stand.fill(0);
+	debtor.stand[APPLE] = 2;
+	debtor.stand[GOUDA_CHEESE] = 1;
+	creditor.stand.fill(0);
+	pending = PendingPayment{};
+	pending.active = true;
+	pending.debtor = 1;
+	pending.creditor = 0;
+	pending.remaining = 4;
+	pending.purpose = PaymentPurpose::InspectionFine;
+	expect_fail(engine.apply_action(1, json{{"type", "pay_debt"}, {"goods", counts_json({{APPLE, 1}, {GOUDA_CHEESE, 1}})}}),
+			"royal contraband while legal goods cover debt");
+	expect_ok(engine.apply_action(1, json{{"type", "pay_debt"}, {"goods", counts_json({{APPLE, 2}})}}),
+			"legal-only debt payment with royal on stand");
+	CHECK(!pending.active);
+	CHECK_EQ(creditor.stand[APPLE], 2);
+	CHECK_EQ(creditor.stand[GOUDA_CHEESE], 0);
+	CHECK_EQ(debtor.stand[GOUDA_CHEESE], 1);
+}
+
+static void test_royal_scoring() {
+	// 10 cheese + Gouda (counts as 2 cheese) = 12 cheese beats 11 real cheese.
+	Engine engine;
+	expect_ok(start_game_options(engine, 3, true, 6, 0, 950, 0), "start royal scoring");
+	reset_stands_and_gold(engine, 3);
+	PlayerState &p0 = EngineTestAccess::player(engine, 0);
+	PlayerState &p1 = EngineTestAccess::player(engine, 1);
+	p0.stand[CHEESE] = 10;
+	p0.stand[GOUDA_CHEESE] = 1;
+	p1.stand[CHEESE] = 11;
+	json scores = EngineTestAccess::scores(engine);
+	CHECK_EQ(score_for(scores, 0, "goods_value"), 36);
+	CHECK_EQ(score_for(scores, 0, "legal_value"), 30);
+	CHECK_EQ(score_for(scores, 0, "contraband_value"), 6);
+	CHECK_EQ(score_for(scores, 0, "legal_count"), 10);
+	CHECK_EQ(score_for(scores, 0, "contraband_count"), 1);
+	CHECK_EQ(score_for(scores, 0, "bonus"), 15);
+	CHECK_EQ(score_for(scores, 0, "total"), 51);
+	CHECK_EQ(score_for(scores, 1, "goods_value"), 33);
+	CHECK_EQ(score_for(scores, 1, "legal_value"), 33);
+	CHECK_EQ(score_for(scores, 1, "contraband_value"), 0);
+	CHECK_EQ(score_for(scores, 1, "legal_count"), 11);
+	CHECK_EQ(score_for(scores, 1, "contraband_count"), 0);
+	CHECK_EQ(score_for(scores, 1, "bonus"), 10);
+	CHECK_EQ(score_for(scores, 1, "total"), 43);
+	CHECK_EQ(score_for(scores, 0, "rank"), 1);
+	CHECK_EQ(score_for(scores, 1, "rank"), 2);
+	CHECK(is_winner(scores, 0));
+	CHECK(!is_winner(scores, 1));
+
+	// Golden apple (3 apples) ties three real apples for King; the tied
+	// King+Queen bonus is split, and the Royal Good is not a legal_count card.
+	Engine tie;
+	expect_ok(start_game_options(tie, 3, true, 6, 0, 951, 0), "start royal conversion tie");
+	reset_stands_and_gold(tie, 3);
+	EngineTestAccess::player(tie, 0).stand[GOLDEN_APPLE] = 1;
+	EngineTestAccess::player(tie, 1).stand[APPLE] = 3;
+	json tie_scores = EngineTestAccess::scores(tie);
+	CHECK_EQ(score_for(tie_scores, 0, "bonus"), 15);
+	CHECK_EQ(score_for(tie_scores, 0, "total"), 21);
+	CHECK_EQ(score_for(tie_scores, 0, "legal_count"), 0);
+	CHECK_EQ(score_for(tie_scores, 0, "contraband_count"), 1);
+	CHECK_EQ(score_for(tie_scores, 1, "bonus"), 15);
+	CHECK_EQ(score_for(tie_scores, 1, "total"), 21);
+	CHECK_EQ(score_for(tie_scores, 1, "legal_count"), 3);
+	CHECK_EQ(score_for(tie_scores, 1, "contraband_count"), 0);
+	CHECK_EQ(score_for(tie_scores, 0, "rank"), 2);
+	CHECK_EQ(score_for(tie_scores, 1, "rank"), 1);
+	CHECK(!is_winner(tie_scores, 0));
+	CHECK(is_winner(tie_scores, 1));
+
+	// Equal totals and legal counts: Royal Goods count as contraband for the tie-break.
+	Engine tiebreak;
+	expect_ok(start_game_options(tiebreak, 3, true, 6, 0, 952, 0), "start royal contraband tiebreak");
+	reset_stands_and_gold(tiebreak, 3);
+	PlayerState &t0 = EngineTestAccess::player(tiebreak, 0);
+	PlayerState &t1 = EngineTestAccess::player(tiebreak, 1);
+	PlayerState &t2 = EngineTestAccess::player(tiebreak, 2);
+	t0.stand[GREEN_APPLE] = 1;
+	t1.gold = 14;
+	t2.stand[APPLE] = 5;
+	json tiebreak_scores = EngineTestAccess::scores(tiebreak);
+	CHECK_EQ(score_for(tiebreak_scores, 2, "bonus"), 20);
+	CHECK_EQ(score_for(tiebreak_scores, 2, "total"), 30);
+	CHECK_EQ(score_for(tiebreak_scores, 2, "rank"), 1);
+	CHECK_EQ(score_for(tiebreak_scores, 0, "bonus"), 10);
+	CHECK_EQ(score_for(tiebreak_scores, 0, "total"), 14);
+	CHECK_EQ(score_for(tiebreak_scores, 0, "legal_count"), 0);
+	CHECK_EQ(score_for(tiebreak_scores, 0, "contraband_count"), 1);
+	CHECK_EQ(score_for(tiebreak_scores, 1, "total"), 14);
+	CHECK_EQ(score_for(tiebreak_scores, 1, "legal_count"), 0);
+	CHECK_EQ(score_for(tiebreak_scores, 1, "contraband_count"), 0);
+	CHECK_EQ(score_for(tiebreak_scores, 0, "rank"), 2);
+	CHECK_EQ(score_for(tiebreak_scores, 1, "rank"), 3);
+	CHECK(is_winner(tiebreak_scores, 2));
+	CHECK(!is_winner(tiebreak_scores, 0));
+
+	// Bread conversion: rye bread = 2 bread, pumpernickel = 3 bread.
+	Engine bread;
+	expect_ok(start_game_options(bread, 3, true, 6, 0, 953, 0), "start royal bread conversion");
+	reset_stands_and_gold(bread, 3);
+	EngineTestAccess::player(bread, 0).stand[RYE_BREAD] = 1;
+	EngineTestAccess::player(bread, 1).stand[BREAD] = 1;
+	EngineTestAccess::player(bread, 2).stand[PUMPERNICKEL_BREAD] = 1;
+	json bread_scores = EngineTestAccess::scores(bread);
+	CHECK_EQ(score_for(bread_scores, 2, "bonus"), 15);
+	CHECK_EQ(score_for(bread_scores, 0, "bonus"), 10);
+	CHECK_EQ(score_for(bread_scores, 1, "bonus"), 0);
+	CHECK_EQ(score_for(bread_scores, 2, "total"), 24);
+	CHECK_EQ(score_for(bread_scores, 0, "total"), 16);
+	CHECK_EQ(score_for(bread_scores, 1, "total"), 3);
+	CHECK_EQ(score_for(bread_scores, 2, "legal_count"), 0);
+	CHECK_EQ(score_for(bread_scores, 2, "contraband_count"), 1);
+
+	// Chicken conversion: Royal Rooster = 2 chicken.
+	Engine chicken;
+	expect_ok(start_game_options(chicken, 3, true, 6, 0, 954, 0), "start royal chicken conversion");
+	reset_stands_and_gold(chicken, 3);
+	EngineTestAccess::player(chicken, 0).stand[ROYAL_ROOSTER] = 1;
+	EngineTestAccess::player(chicken, 1).stand[CHICKEN] = 1;
+	json chicken_scores = EngineTestAccess::scores(chicken);
+	CHECK_EQ(score_for(chicken_scores, 0, "bonus"), 10);
+	CHECK_EQ(score_for(chicken_scores, 1, "bonus"), 5);
+	CHECK_EQ(score_for(chicken_scores, 0, "total"), 18);
+	CHECK_EQ(score_for(chicken_scores, 1, "total"), 9);
+}
+
 static void test_scoring() {
 	Engine engine;
 	expect_ok(start_game(engine, 4, 333, 0), "start scoring test");
@@ -790,9 +1640,12 @@ static void test_scoring() {
 	CHECK(is_winner(tiebreak_scores, 1));
 }
 
-static void test_full_game_autoplay(int player_count) {
+static void test_full_game_autoplay(int player_count, bool use_royal_goods = false, int hand_size = 6, int remove_random = 0, int seed = 0) {
 	Engine engine;
-	expect_ok(start_game(engine, player_count, 2024 + player_count, 0), "start autoplay " + std::to_string(player_count) + "p");
+	const int actual_seed = seed != 0 ? seed : 2024 + player_count;
+	expect_ok(start_game_options(engine, player_count, use_royal_goods, hand_size, remove_random, actual_seed, 0),
+			"start autoplay " + std::to_string(player_count) + "p");
+	CHECK_EQ(view_of(engine, 0).at("options").value("hand_size", 0), hand_size);
 	int guard = 0;
 	while (guard++ < 5000) {
 		json view = view_of(engine, 0);
@@ -802,8 +1655,15 @@ static void test_full_game_autoplay(int player_count) {
 			CHECK_EQ(view.at("game_over").at("scoreboard").size(), static_cast<size_t>(player_count));
 			CHECK(!view.at("game_over").at("winners").empty());
 			CHECK_EQ(view.at("round").get<int>(), view.at("total_rounds").get<int>());
+			CHECK_EQ(view.at("options").value("use_royal_goods", !use_royal_goods), use_royal_goods);
+			CHECK_EQ(view.at("options").value("hand_size", 0), hand_size);
+			CHECK_EQ(view.at("options").value("remove_random", -1), remove_random);
+			CHECK_EQ(view.at("players").at(0).at("hand").size(), static_cast<size_t>(kTypeCount));
 			for (int player = 0; player < player_count; ++player) {
 				CHECK(view.at("players").at(player).at("stand").is_array());
+				CHECK_EQ(view.at("players").at(player).at("stand").size(), static_cast<size_t>(kTypeCount));
+				CHECK_EQ(view.at("players").at(player).at("contraband").size(), static_cast<size_t>(kTypeCount));
+				CHECK_EQ(view.at("game_over").at("scoreboard").at(player).at("stand").size(), static_cast<size_t>(kTypeCount));
 			}
 			return;
 		}
@@ -823,9 +1683,10 @@ static void test_full_game_autoplay(int player_count) {
 					continue;
 				}
 				json own = view_of(engine, player);
+				CHECK_EQ(own.at("players").at(player).value("hand_count", -1), hand_size);
 				const json &hand = own.at("players").at(player).at("hand");
 				int chosen = -1;
-				for (int type = 0; type < 8; ++type) {
+				for (int type = 0; type < kTypeCount; ++type) {
 					if (hand.at(type).get<int>() > 0) {
 						chosen = type;
 						break;
@@ -894,10 +1755,24 @@ int main() {
 	test_inspection_lie();
 	test_bribe_and_pass();
 	test_pay_debt_rules();
+	test_optional_config();
+	test_royal_deck();
+	test_hand_size_seven();
+	test_catalog_and_views();
+	test_royal_inspection();
+	test_royal_bribe();
+	test_royal_debt();
+	test_royal_scoring();
 	test_scoring();
 	test_full_game_autoplay(3);
 	test_full_game_autoplay(4);
 	test_full_game_autoplay(5);
+	test_full_game_autoplay(3, true, 6, 0, 3003);
+	test_full_game_autoplay(4, true, 6, 0, 3004);
+	test_full_game_autoplay(5, true, 6, 0, 3005);
+	test_full_game_autoplay(3, true, 7, 10, 3103);
+	test_full_game_autoplay(4, true, 7, 10, 3104);
+	test_full_game_autoplay(5, true, 7, 10, 3105);
 
 	std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
 	return g_failures == 0 ? 0 : 1;

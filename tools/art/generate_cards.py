@@ -17,6 +17,14 @@ Outputs (relative to the project root):
   game/assets/art/cards/mead.png      400x560
   game/assets/art/cards/silk.png      400x560
   game/assets/art/cards/crossbow.png  400x560
+  -- Royal Goods (皇家货物; contraband, each counts as N legal goods) --
+  game/assets/art/cards/green_apple.png          400x560  4/3  counts as 2 apples
+  game/assets/art/cards/golden_apple.png         400x560  6/4  counts as 3 apples
+  game/assets/art/cards/gouda_cheese.png         400x560  6/4  counts as 2 cheeses
+  game/assets/art/cards/bleu_cheese.png          400x560  9/5  counts as 3 cheeses
+  game/assets/art/cards/rye_bread.png            400x560  6/4  counts as 2 breads
+  game/assets/art/cards/pumpernickel_bread.png   400x560  9/5  counts as 3 breads
+  game/assets/art/cards/royal_rooster.png        400x560  8/4  counts as 2 chickens
   game/assets/art/cards/card_back.png 400x560
   game/assets/art/table_bg.png        2560x1440
   game/assets/art/app_icon.png        512x512
@@ -24,9 +32,11 @@ Outputs (relative to the project root):
 Usage:
   python generate_cards.py                 # regenerate everything
   python generate_cards.py --only apple    # one card (or comma separated names)
-  python generate_cards.py --only cards    # all eight card faces
+  python generate_cards.py --only cards    # all 15 card faces (8 normal + 7 royal)
+  python generate_cards.py --only royal    # just the 7 Royal Goods cards
+  python generate_cards.py --only green_apple,gouda_cheese  # individual royal cards
   python generate_cards.py --only back,table,icon
-  python generate_cards.py --preview       # also write 120x168 readability sheet
+  python generate_cards.py --preview       # also write contact + 120x168 readability sheets
   python generate_cards.py --list
 
 Fonts are loaded from the Windows system font directory (not bundled).
@@ -583,6 +593,22 @@ PAL = {
         accent=(102, 28, 36),
         label_en=(106, 28, 36),
         gem=(232, 96, 84),
+    ),
+    # Royal Goods (contraband): deep wine/purple + gold, crown + sheriff-star motifs
+    "royal": dict(
+        band_top=(132, 52, 96),
+        band_mid=(92, 30, 70),
+        band_bot=(52, 14, 42),
+        ban_top=(146, 52, 98),
+        ban_mid=(100, 30, 74),
+        ban_bot=(58, 14, 46),
+        tail_top=(116, 42, 84),
+        tail_mid=(86, 26, 64),
+        tail_bot=(50, 12, 38),
+        deep=(38, 8, 28),
+        accent=(98, 30, 72),
+        label_en=(96, 28, 70),
+        gem=(250, 210, 118),
     ),
 }
 
@@ -2458,6 +2484,1241 @@ def illustrate_crossbow(layer, good, seed):
         draw_sparkle(layer, sx, sy, sr)
 
 
+# ===========================================================================
+# ROYAL GOODS (original royal/contraband variant of the deck)
+# ===========================================================================
+# Royal Goods keep the "Illuminated Merchant's Ledger" frame but swap in a
+# deep wine/purple + gold royal band, a crown + sheriff-star banner, a royal
+# nameplate showing "计为 N 个XX / COUNTS AS N ...", a crimson velvet cushion,
+# a royal treasury backdrop and a crown + sheriff-star ribbon.
+
+ROYAL_PAL = dict(
+    band_top=(132, 52, 96),
+    band_mid=(92, 30, 70),
+    band_bot=(52, 14, 42),
+    ban_top=(146, 52, 98),
+    ban_mid=(100, 30, 74),
+    ban_bot=(58, 14, 46),
+    tail_top=(116, 42, 84),
+    tail_mid=(86, 26, 64),
+    tail_bot=(50, 12, 38),
+    deep=(38, 8, 28),
+    accent=(98, 30, 72),
+    label_en=(96, 28, 70),
+    gem=(250, 210, 118),
+)
+
+
+def _mix(c1, c2, t):
+    return tuple(int(round(c1[i] * (1.0 - t) + c2[i] * t)) for i in range(3))
+
+
+# ---------------------------------------------------------------------------
+# Royal emblems: gold crown + sheriff star
+# ---------------------------------------------------------------------------
+def draw_crown(card, cx, cy, s=1.0, tilt=0.0, cap=(172, 36, 58), shadow=True, ink=INK):
+    """Original generic heraldic gold crown. Origin near the band centre."""
+    def T(pts):
+        return [(cx + px, cy + py) for px, py in rotate_pts([(x * s, y * s) for x, y in pts], tilt)]
+
+    gf = gold_fill(cx - 44 * s, cy - 44 * s, cx + 44 * s, cy + 36 * s)
+    sil = T([(-31, 12), (-38, -16), (-23, -5), (-17, -28), (-6, -8), (0, -38), (6, -8), (17, -28), (23, -5), (38, -16), (31, 12)])
+    sm = poly_mask(sil)
+    if shadow:
+        paint(card, offset_mask(sm, int(round(2.2 * s * SS)), int(round(3.0 * s * SS))), (14, 7, 4, 170), blur=2.6 * s)
+    # crimson velvet cap peeking between the arches
+    cap_pts = catmull_rom(T([(-25, 11), (-19, -3), (-9, -7), (0, -10), (9, -7), (19, -3), (25, 11)]), True, 8)
+    paint(card, poly_mask(cap_pts), linear([(0, (214, 74, 82)), (0.5, cap), (1, (84, 14, 28))], (cx - 24 * s, cy - 12 * s), (cx + 24 * s, cy + 12 * s)))
+    paint(card, poly_mask(cap_pts), radial([(0, (255, 194, 164, 115)), (0.5, (255, 160, 130, 20)), (1, (255, 150, 120, 0))], cx - 8 * s, cy - 4 * s, 20 * s, 16 * s))
+    stroke_poly(card, cap_pts, (52, 16, 18), 2.6 * s)
+    # gold body
+    paint(card, sm, gf)
+    paint(card, sm, radial([(0, (255, 250, 216, 175)), (0.45, (255, 236, 160, 52)), (1, (255, 226, 140, 0))], cx - 12 * s, cy - 24 * s, 38 * s, 34 * s))
+    stroke_poly(card, sil, ink, 3.8 * s)
+    # band
+    band_pts = T([(-32, 11), (32, 11), (32, 27), (-32, 27)])
+    bm = poly_mask(band_pts)
+    paint(card, bm, linear([(0, (255, 238, 166)), (0.32, (244, 204, 98)), (0.66, (196, 140, 48)), (0.86, (238, 194, 90)), (1, (150, 96, 26))], (cx - 32 * s, cy + 10 * s), (cx + 32 * s, cy + 28 * s)))
+    paint(card, ImageChops.multiply(line_mask(T([(-27, 15.5), (27, 15.5)]), 2.2 * s), bm), (255, 250, 220, 170), blur=0.6 * s)
+    paint(card, ImageChops.multiply(line_mask(T([(-28, 24.0), (28, 24.0)]), 2.2 * s), bm), (110, 68, 22, 155), blur=0.6 * s)
+    stroke_poly(card, band_pts, ink, 3.4 * s)
+    # jewels on the band
+    for jx, jc in ((-16, (196, 44, 52)), (0, (60, 122, 160)), (16, (196, 44, 52))):
+        px, py = T([(jx, 19)])[0]
+        paint(card, ellipse_mask(px, py, 3.6 * s, 4.2 * s), radial([(0, (255, 228, 202)), (0.35, jc), (1, (44, 14, 16))], px - 1.4 * s, py - 1.6 * s, 6 * s, 6 * s))
+        stroke_ellipse(card, px, py, 3.6 * s, 4.2 * s, ink, 1.7 * s)
+        paint(card, ellipse_mask(px - 1.2 * s, py - 1.5 * s, 1.1 * s, 1.1 * s), (255, 250, 236, 220))
+    # finial balls
+    for tipx, tipy, br in ((-38, -16, 4.6), (-17, -28, 4.6), (0, -38, 5.6), (17, -28, 4.6), (38, -16, 4.6)):
+        px, py = T([(tipx, tipy)])[0]
+        paint(card, ellipse_mask(px + 1.0 * s, py + 1.4 * s, br * s, br * s), (18, 9, 5, 150), blur=1.2 * s)
+        paint(card, ellipse_mask(px, py, br * s, br * s), radial([(0, (255, 252, 220)), (0.45, (250, 214, 112)), (0.8, (206, 150, 52)), (1, (130, 82, 24))], px - 1.5 * s, py - 1.6 * s, br * 2.0 * s, br * 2.0 * s))
+        stroke_ellipse(card, px, py, br * s, br * s, ink, 2.2 * s)
+    # edge glints
+    for a, b in (((-30, -8), (-35, -14)), ((-12, -20), (-15, -25)), ((-3, -30), (-1, -35)), ((12, -20), (15, -25)), ((30, -8), (35, -14))):
+        paint(card, line_mask(T([a, b]), 2.2 * s), (255, 252, 226, 180), blur=0.7 * s)
+
+
+def draw_sheriff_star(card, cx, cy, r=27.0, crown_s=0.46, points=6, shadow=True):
+    """Original gold sheriff-star badge with a small crown in the centre."""
+    n = points * 2
+    pts = []
+    for i in range(n):
+        a = -math.pi / 2 + i * 2 * math.pi / n
+        rr = r if i % 2 == 0 else r * 0.56
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    sm = poly_mask(pts)
+    if shadow:
+        paint(card, offset_mask(sm, int(round(2.0 * SS)), int(round(3.0 * SS))), (14, 7, 4, 170), blur=2.6)
+    paint(card, sm, linear([(0, (255, 246, 190)), (0.24, (252, 220, 122)), (0.5, (216, 162, 62)), (0.72, (170, 114, 36)), (0.88, (242, 204, 102)), (1, (150, 96, 26))], (cx - r, cy - r), (cx + r, cy + r)))
+    paint(card, sm, radial([(0, (255, 252, 228, 175)), (0.45, (255, 238, 170, 46)), (1, (255, 230, 150, 0))], cx - r * 0.35, cy - r * 0.4, r * 1.0, r * 1.0))
+    stroke_poly(card, pts, INK, 4.0)
+    # inner bevel + dots
+    inner_poly = [(cx + (px - cx) * 0.84, cy + (py - cy) * 0.84) for px, py in pts]
+    paint(card, ImageChops.multiply(line_mask(inner_poly, 2.2, closed=True), sm), (255, 248, 210, 120), blur=0.8)
+    for i in range(12):
+        a = 2 * math.pi * i / 12
+        px, py = cx + r * 0.73 * math.cos(a), cy + r * 0.73 * math.sin(a)
+        paint(card, ellipse_mask(px, py, 2.0, 2.0), (255, 244, 190, 205))
+        paint(card, ellipse_mask(px + 0.6, py + 0.7, 1.2, 1.2), (112, 70, 22, 160))
+    # centre roundel
+    paint(card, ellipse_mask(cx, cy, r * 0.62, r * 0.62), radial([(0, (138, 46, 82)), (0.5, (86, 24, 58)), (1, (42, 8, 26))], cx - r * 0.2, cy - r * 0.22, r * 1.2, r * 1.2))
+    stroke_ellipse(card, cx, cy, r * 0.62, r * 0.62, INK, 3.6)
+    paint(card, ImageChops.subtract(ellipse_mask(cx, cy, r * 0.58, r * 0.58), ellipse_mask(cx, cy, r * 0.53, r * 0.53)), gold_fill(cx - r, cy - r, cx + r, cy + r))
+    paint(card, ellipse_mask(cx - r * 0.24, cy - r * 0.26, r * 0.22, r * 0.14, angle=-30), (255, 210, 196, 85), blur=2.0)
+    draw_crown(card, cx, cy + r * 0.07, s=crown_s, shadow=False)
+    # highlight on the top point
+    paint(card, line_mask([(cx - r * 0.34, cy - r * 0.5), (cx - r * 0.12, cy - r * 0.86)], 2.6), (255, 252, 228, 195), blur=0.8)
+
+
+def draw_text_run(card, cx, cy, segments, gap=6.0, stroke=0.0, stroke_fill=None, shadow=None):
+    """Horizontally centred mixed run. segments: (text, kind, size, fill, tracking, dy)."""
+    widths = [text_width(seg[0], seg[1], seg[2], seg[4]) for seg in segments]
+    total = sum(widths) + gap * (len(segments) - 1)
+    x = cx - total / 2.0
+    for seg, w in zip(segments, widths):
+        txt, kind, size, fill, tr, dy = seg
+        draw_text(card, txt, kind, size, x + w / 2.0, cy + dy, fill=fill, tracking=tr, stroke=stroke, stroke_fill=stroke_fill, shadow=shadow)
+        x += w + gap
+
+
+# ---------------------------------------------------------------------------
+# Royal backdrop + velvet cushion
+# ---------------------------------------------------------------------------
+def backdrop_royal(layer, seed: int):
+    full = blank_mask()
+    ImageDraw.Draw(full).rectangle((0, 0, PW, PH), fill=255)
+    # royal treasury gradient
+    paint(layer, full, linear([(0, (72, 30, 68)), (0.30, (54, 20, 52)), (0.58, (40, 15, 38)), (0.82, (26, 9, 24)), (1, (14, 5, 12))], (400, 196), (400, 650)))
+    # damask lattice
+    pat = blank_mask()
+    pd = ImageDraw.Draw(pat)
+    for k in range(-10, 26):
+        off = k * 86
+        pd.line([P(off, 196), P(off + 520, 660)], fill=255, width=int(1.6 * SS))
+        pd.line([P(off + 520, 196), P(off, 660)], fill=255, width=int(1.6 * SS))
+    paint(layer, ImageChops.multiply(pat, full), (255, 214, 138, 26))
+    # faint crown watermark behind the subject
+    wm = Image.new("RGBA", (PW, PH), (0, 0, 0, 0))
+    for wx, wy, ws, wt in ((258, 322, 0.58, -8), (542, 322, 0.58, 8), (400, 288, 0.86, 0)):
+        draw_crown(wm, wx, wy, s=ws, tilt=wt, shadow=False)
+    paint(layer, full, wm, opacity=0.28)
+    # warm golden glow behind subject
+    paint(layer, full, radial([(0, (255, 204, 120, 185)), (0.28, (246, 158, 78, 128)), (0.56, (186, 92, 52, 66)), (0.82, (110, 44, 42, 24)), (1, (80, 26, 36, 0))], 400, 410, 300, 250))
+    # fan of golden rays
+    _rays(layer, 400, 412, 48, 440, 15, 186, 354, (255, 222, 152, 255), 0.34, width_deg=2.4, blur=2.8)
+    # soft velvet drape folds at the sides
+    for sxn in (-1, 1):
+        for xoff, w, al in ((146, 28, 135), (184, 22, 96), (224, 17, 72)):
+            pts = catmull_rom([(400 + sxn * (xoff + 40), 214), (400 + sxn * (xoff + 98), 300), (400 + sxn * (xoff + 122), 440), (400 + sxn * (xoff + 132), 650)], False, 12)
+            paint(layer, line_mask(pts, w), (20, 7, 24, al), blur=7)
+            paint(layer, line_mask([(x - sxn * 7, y) for x, y in pts], 3.0), (212, 138, 122, 44), blur=3.2)
+    # drifting golden motes
+    rng = np.random.default_rng(seed + 53)
+    for _ in range(36):
+        mx = rng.uniform(116, 684)
+        my = rng.uniform(222, 566)
+        rr = rng.uniform(1.2, 3.8)
+        col = (255, 228, 154, int(rng.integers(80, 180))) if rng.random() < 0.8 else (255, 196, 170, int(rng.integers(60, 130)))
+        paint(layer, ellipse_mask(mx, my, rr, rr), col, blur=1.0)
+    # vignette around the arch
+    paint(layer, full, radial([(0, (16, 5, 12, 0)), (0.58, (16, 5, 12, 0)), (1, (12, 4, 9, 145))], 400, 420, 330, 310))
+
+
+def draw_royal_cushion(card, cx=400, top_cy=548, rx=234, ry=34, tassels=True):
+    """Crimson velvet royal cushion with gold piping and tassels."""
+    # shadow under the cushion
+    paint(card, ellipse_mask(cx + 4, 624, rx * 0.94, 22), (8, 3, 6, 180), blur=9)
+    # front face (behind the top)
+    front = catmull_rom([
+        (cx - rx + 6, top_cy + 14), (cx - rx - 2, top_cy + 40), (cx - rx + 22, top_cy + 66), (cx - rx + 76, top_cy + 82),
+        (cx - 110, top_cy + 92), (cx, top_cy + 96), (cx + 110, top_cy + 92), (cx + rx - 76, top_cy + 82),
+        (cx + rx - 22, top_cy + 66), (cx + rx + 2, top_cy + 40), (cx + rx - 6, top_cy + 14),
+        (cx + rx - 62, top_cy + 34), (cx + 100, top_cy + 44), (cx, top_cy + 46), (cx - 100, top_cy + 44), (cx - rx + 62, top_cy + 34),
+    ], True, 10)
+    fm = poly_mask(front)
+    paint(card, fm, linear([(0, (156, 36, 54)), (0.3, (116, 24, 42)), (0.62, (76, 13, 29)), (1, (38, 6, 16))], (cx - rx, top_cy + 20), (cx + rx, top_cy + 96)))
+    paint(card, fm, radial([(0, (255, 160, 136, 82)), (0.5, (255, 144, 124, 24)), (1, (255, 134, 114, 0))], cx - 60, top_cy + 46, 150, 50))
+    for fx, fw, al in ((-150, 22, 90), (-70, 18, 70), (30, 20, 70), (120, 22, 90), (190, 18, 80)):
+        pts = catmull_rom([(cx + fx, top_cy + 34), (cx + fx * 0.94, top_cy + 62), (cx + fx * 0.86, top_cy + 94)], False, 10)
+        paint(card, ImageChops.multiply(line_mask(pts, fw), fm), (28, 5, 12, al), blur=4.5)
+        paint(card, ImageChops.multiply(line_mask([(x - 8, y) for x, y in pts], fw * 0.45), fm), (255, 152, 132, 42), blur=3.0)
+    stroke_poly(card, front, INK, 5.4)
+    # top face
+    top_ctrl = [
+        (cx - rx, top_cy), (cx - rx + 10, top_cy - 18), (cx - rx + 58, top_cy - 28), (cx - 140, top_cy - 33), (cx, top_cy - 35),
+        (cx + 140, top_cy - 33), (cx + rx - 58, top_cy - 28), (cx + rx - 10, top_cy - 18), (cx + rx, top_cy),
+        (cx + rx - 10, top_cy + 18), (cx + rx - 58, top_cy + 30), (cx + 140, top_cy + 35), (cx, top_cy + 37),
+        (cx - 140, top_cy + 35), (cx - rx + 58, top_cy + 30), (cx - rx + 10, top_cy + 18),
+    ]
+    top_pts = catmull_rom(top_ctrl, True, 10)
+    tm = poly_mask(top_pts)
+    paint(card, tm, linear([(0, (206, 68, 86)), (0.28, (170, 46, 68)), (0.58, (130, 26, 48)), (0.82, (88, 14, 32)), (1, (54, 8, 20))], (cx - rx * 0.8, top_cy - ry), (cx + rx * 0.85, top_cy + ry * 1.2)))
+    paint(card, tm, radial([(0, (255, 200, 168, 140)), (0.4, (255, 170, 144, 48)), (1, (255, 154, 130, 0))], cx - rx * 0.35, top_cy - 6, rx * 0.75, ry * 1.35))
+    paint(card, tm, radial([(0, (34, 4, 10, 0)), (0.62, (34, 4, 10, 0)), (1, (30, 4, 9, 140))], cx + rx * 0.2, top_cy + 8, rx * 1.1, ry * 1.5))
+    rng = np.random.default_rng(771)
+    for _ in range(7):
+        ox = rng.uniform(-rx * 0.55, rx * 0.55)
+        oy = rng.uniform(-12, 12)
+        paint(card, ImageChops.multiply(ellipse_mask(cx + ox, top_cy + oy, rng.uniform(26, 55), rng.uniform(9, 18)), tm), (255, 194, 174, int(rng.integers(14, 34))), blur=10)
+    for fpts, fw, col, al in (
+        ([(cx - 176, top_cy - 2), (cx - 126, top_cy + 10), (cx - 76, top_cy + 12)], 7.0, (48, 8, 16), 95),
+        ([(cx + 90, top_cy + 4), (cx + 152, top_cy - 4), (cx + 204, top_cy + 8)], 7.0, (48, 8, 16), 85),
+        ([(cx - 60, top_cy + 16), (cx + 10, top_cy + 24), (cx + 80, top_cy + 16)], 6.0, (255, 174, 152), 48),
+        ([(cx - 194, top_cy + 6), (cx - 154, top_cy + 18), (cx - 114, top_cy + 22)], 4.0, (255, 178, 156), 50),
+    ):
+        cs = catmull_rom(fpts, False, 10)
+        paint(card, ImageChops.multiply(line_mask(cs, fw), tm), (col[0], col[1], col[2], al), blur=3.0)
+    # gold piping along the front rim of the top face
+    rim = catmull_rom([(cx - rx + 8, top_cy + 16), (cx - rx + 58, top_cy + 31), (cx - 140, top_cy + 36), (cx, top_cy + 38), (cx + 140, top_cy + 36), (cx + rx - 58, top_cy + 31), (cx + rx - 8, top_cy + 16)], False, 14)
+    paint(card, line_mask(rim, 11.0), INK)
+    paint(card, line_mask(rim, 7.0), gold_fill(cx - rx, top_cy + 14, cx + rx, top_cy + 42))
+    paint(card, line_mask([(x, y - 2.2) for x, y in rim], 2.4), (255, 250, 214, 195), blur=0.8)
+    # embroidered gold dots along the back edge of the cushion
+    for k in range(15):
+        t = k / 14.0
+        xx = cx - rx + 34 + t * (2 * rx - 68)
+        yy = top_cy - 30 + 26 * (abs(t - 0.5) * 2) ** 1.6
+        paint(card, ellipse_mask(xx, yy, 3.2, 3.2), (250, 220, 140, 170))
+        paint(card, ellipse_mask(xx + 0.8, yy + 0.9, 1.6, 1.6), (110, 68, 22, 150))
+    stroke_poly(card, top_pts, INK, 5.4)
+    # tassels at the front corners
+    if tassels:
+        for sxn in (-1, 1):
+            tx0 = cx + sxn * (rx - 8)
+            ty0 = top_cy + 26
+            rope = catmull_rom([(tx0, ty0 - 8), (tx0 + sxn * 6, ty0 + 8), (tx0 + sxn * 4, ty0 + 20)], False, 8)
+            paint(card, line_mask(rope, 11.0), INK)
+            paint(card, line_mask(rope, 6.4), gold_fill(tx0 - 16, ty0 - 10, tx0 + 16, ty0 + 28))
+            paint(card, line_mask([(tx0 - 2, ty0 - 6), (tx0 + sxn * 4, ty0 + 8)], 2.2), (255, 250, 214, 190), blur=0.6)
+            kx, ky = tx0 + sxn * 4, ty0 + 24
+            paint(card, ellipse_mask(kx, ky, 10.5, 9.0), gold_fill(kx - 12, ky - 10, kx + 12, ky + 10))
+            stroke_ellipse(card, kx, ky, 10.5, 9.0, INK, 3.8)
+            paint(card, ellipse_mask(kx - 3.2, ky - 3.4, 3.6, 2.6), (255, 252, 224, 200), blur=0.8)
+            for j in range(7):
+                off = (j - 3) * 4.6
+                ex = kx + off * 1.15 + sxn * 2
+                ey = ky + 14 + (3 - abs(j - 3)) * 2.4 + 22
+                strand = catmull_rom([(kx + off * 0.5, ky + 8), (kx + off * 0.9 + sxn * 2, ky + 24), (ex, ey)], False, 8)
+                paint(card, line_mask(strand, 7.0), INK)
+                paint(card, line_mask(strand, 4.2), linear([(0, (255, 236, 158)), (0.5, (232, 186, 84)), (1, (164, 108, 34))], (kx, ky + 8), (ex, ey)))
+                paint(card, line_mask([(x - 1.0, y) for x, y in strand[:-2]], 1.6), (255, 250, 218, 180), blur=0.5)
+
+
+def royal_contact(layer, cx, cy, rx, ry, strength=170):
+    paint(layer, ellipse_mask(cx, cy, rx, ry), (28, 5, 12, strength), blur=8)
+
+
+# ---------------------------------------------------------------------------
+# Royal banner, arch keystone, nameplate, ribbon
+# ---------------------------------------------------------------------------
+def draw_royal_banner(card, good):
+    pal = ROYAL_PAL
+    zh, en = good["zh"], good["en"]
+    sh = blank_mask()
+    sd = ImageDraw.Draw(sh)
+    sd.rounded_rectangle(B(102, 46, 698, 174), radius=12 * SS, fill=255)
+    sd.polygon([P(*p) for p in [(46, 64), (112, 64), (112, 176), (46, 176), (66, 118)]], fill=255)
+    sd.polygon([P(*p) for p in [(754, 64), (688, 64), (688, 176), (754, 176), (734, 118)]], fill=255)
+    paint(card, offset_mask(sh, 0, 6 * SS), (24, 12, 8, 130), blur=7)
+    tails = [
+        [(110, 58), (44, 58), (64, 116), (44, 174), (110, 174)],
+        [(690, 58), (756, 58), (736, 116), (756, 174), (690, 174)],
+    ]
+    for tail in tails:
+        paint(card, poly_mask(tail), linear([(0, pal["tail_top"]), (0.55, pal["tail_mid"]), (1, pal["tail_bot"])], (0, 58), (0, 174)))
+        stroke_poly(card, tail, INK, 5.2)
+        stroke_poly(card, tail, GOLD, 2.2)
+    for sx, sy in ((80, 92), (80, 140), (720, 92), (720, 140)):
+        draw_sparkle(card, sx, sy, 5.6, color=(255, 234, 168, 215), core=(255, 250, 228, 235))
+    for f in ([(110, 166), (110, 174), (98, 174)], [(690, 166), (690, 174), (702, 174)]):
+        paint(card, poly_mask(f), (20, 10, 6, 150))
+    # main plaque
+    pm = rrect_mask(100, 38, 700, 166, 12)
+    paint(card, pm, linear([(0, pal["ban_top"]), (0.45, pal["ban_mid"]), (1, pal["ban_bot"])], (0, 38), (0, 166)))
+    paint(card, pm, linear([(0, (255, 255, 244, 58)), (0.28, (255, 255, 244, 14)), (0.52, (255, 255, 244, 0))], (0, 38), (0, 120)))
+    paint(card, pm, radial([(0, (255, 226, 164, 52)), (0.5, (255, 214, 150, 14)), (1, (255, 214, 150, 0))], 400, 68, 270, 86))
+    paint(card, pm, radial([(0, (0, 0, 0, 0)), (0.62, (0, 0, 0, 0)), (1, (0, 0, 0, 68))], 400, 102, 330, 90))
+    # subtle damask dots inside the plaque
+    for k in range(15):
+        xx = 128 + k * 39
+        for yy in (48.5, 155.5):
+            paint(card, ellipse_mask(xx, yy, 1.7, 1.7), (255, 240, 190, 130))
+    gold = gold_fill(0, 0, CW, CH)
+    paint(card, rrect_ring(100, 38, 700, 166, 12, 7.0), gold)
+    paint(card, rrect_ring(98.2, 36.2, 701.8, 167.8, 13.8, 1.9), (20, 10, 6, 240))
+    paint(card, rrect_ring(108.2, 46.2, 691.8, 157.8, 6.2, 1.5), (252, 232, 160, 165))
+    for rx, ry in ((118, 56), (682, 56), (118, 148), (682, 148)):
+        draw_stud(card, rx, ry, 3.6, gem=(236, 92, 96))
+    # crown (left) + sheriff star (right)
+    draw_crown(card, 194, 94, s=1.02, tilt=-6.0)
+    draw_sheriff_star(card, 606, 92, r=27.0, crown_s=0.46)
+    # Chinese name
+    zsize = 84 if len(zh) <= 3 else 72
+    name_fill = linear([(0, (255, 251, 232)), (0.42, (255, 241, 198)), (0.7, (238, 210, 140)), (1, (255, 246, 216))], (400, 44), (400, 140))
+    draw_text(card, zh, "kai", zsize, 400, 88, fill=name_fill, stroke=3.4, stroke_fill=(22, 11, 7), shadow=(2.4, 3.8, (14, 7, 4, 185), 2.4))
+    # English name, auto-fitted between the two emblems
+    en_size, en_tr = 26.0, 4.2
+    for sz, tr in ((26.0, 4.2), (25.0, 3.8), (24.0, 3.2), (23.0, 2.8), (22.0, 2.4), (21.0, 2.2), (20.0, 2.0)):
+        if text_width(en, "latin", sz, tr) <= 318.0:
+            en_size, en_tr = sz, tr
+            break
+    en_fill = linear([(0, (255, 250, 228)), (1, (244, 220, 162))], (400, 136), (400, 160))
+    draw_text(card, en, "latin", en_size, 400, baseline=152, fill=en_fill, tracking=en_tr, stroke=1.6, stroke_fill=(22, 11, 7), shadow=(1.4, 2.1, (14, 7, 4, 160), 1.4))
+
+
+def draw_arch_royal_keystone(card, cx, cy, pal):
+    for s in (-1, 1):
+        draw_leaf(card, cx + s * 17, cy + 5, 22, 11, 180 if s > 0 else 0, c_light=(250, 224, 140), c_dark=(176, 122, 44), outline=INK, ow=2.0, vein=False)
+    draw_crown(card, cx, cy, s=0.54, tilt=0.0, shadow=True)
+
+
+def draw_royal_nameplate(card, good):
+    """Gold-framed royal nameplate on the cushion front: 计为 N 个XX / COUNTS AS N ..."""
+    x0, x1, y0, y1 = 194, 606, 578, 642
+    sh = rrect_mask(x0 + 1, y0 + 3, x1 + 1, y1 + 4, 11)
+    paint(card, sh, (10, 4, 6, 170), blur=6)
+    m = rrect_mask(x0, y0, x1, y1, 11)
+    paint(card, m, linear([(0, (124, 46, 96)), (0.44, (86, 28, 70)), (0.82, (54, 14, 46)), (1, (34, 8, 30))], (0, y0), (0, y1)))
+    paint(card, m, linear([(0, (255, 250, 226, 48)), (0.35, (255, 250, 226, 10)), (0.6, (255, 250, 226, 0))], (0, y0), (0, y0 + 30)))
+    paint(card, m, radial([(0, (0, 0, 0, 0)), (0.62, (0, 0, 0, 0)), (1, (0, 0, 0, 72))], 400, 610, 220, 38))
+    gold = gold_fill(0, 0, CW, CH)
+    paint(card, rrect_ring(x0, y0, x1, y1, 11, 4.8), gold)
+    paint(card, rrect_ring(x0 - 1.5, y0 - 1.5, x1 + 1.5, y1 + 1.5, 12.5, 1.8), (20, 11, 7, 240))
+    paint(card, rrect_ring(x0 + 6.4, y0 + 6.4, x1 - 6.4, y1 - 6.4, 5.5, 1.2), (252, 232, 160, 130))
+    draw_crown(card, 214, 611, s=0.36, tilt=-6, shadow=False)
+    draw_crown(card, 586, 611, s=0.36, tilt=6, shadow=False)
+    zh_fill = linear([(0, (255, 251, 232)), (0.5, (252, 236, 190)), (1, (234, 206, 136))], (0, 586), (0, 620))
+    num_fill = linear([(0, (255, 250, 206)), (0.35, (255, 226, 126)), (0.7, (224, 168, 62)), (1, (255, 238, 164))], (0, 584), (0, 620))
+    segs = [
+        ("计为", "kai", 33.0, zh_fill, 0.0, 0.0),
+        (str(good["counts"]), "num", 46.0, num_fill, 0.0, -0.5),
+        ("个" + good["equiv_zh"], "kai", 35.0, zh_fill, 0.0, 0.0),
+    ]
+    draw_text_run(card, 400, 599.5, segs, gap=8.0, stroke=2.2, stroke_fill=(24, 11, 8), shadow=(1.6, 2.4, (12, 6, 4, 170), 1.6))
+    en_txt = good["counts_en"]
+    en_fill = linear([(0, (255, 244, 204)), (1, (232, 200, 130))], (0, 618), (0, 636))
+    size, tr = 18.0, 2.6
+    while text_width(en_txt, "latin", size, tr) > 300.0 and size > 14.5:
+        size -= 0.5
+        tr = max(1.6, tr - 0.15)
+    draw_text(card, en_txt, "latin", size, 400, 626.5, fill=en_fill, tracking=tr, stroke=1.2, stroke_fill=(24, 11, 8), shadow=(1.2, 1.8, (12, 6, 4, 150), 1.2))
+
+
+def draw_royal_count_badge(card, good):
+    """Round royal count seal at the top-left of the illustration: ×N + legal good name.
+    Gives an at-a-glance 'counts as N' cue at thumbnail size (the nameplate spells it out)."""
+    cx, cy, r = 206.0, 310.0, 52.0
+    paint(card, ellipse_mask(cx + 2, cy + 4, r + 2, r + 1), (10, 4, 6, 175), blur=6)
+    outer = ellipse_mask(cx, cy, r, r)
+    paint(card, outer, linear([(0, (255, 242, 174)), (0.22, (246, 210, 106)), (0.48, (212, 158, 58)), (0.68, (172, 116, 38)), (0.86, (240, 200, 98)), (1, (148, 94, 26))], (cx - r, cy - r), (cx + r, cy + r)))
+    stroke_ellipse(card, cx, cy, r, r, INK, 5.0)
+    paint(card, ImageChops.subtract(outer, ellipse_mask(cx, cy, r - 7.0, r - 7.0)), (94, 58, 18, 165))
+    for i in range(24):
+        a = 2 * math.pi * (i + 0.5) / 24
+        bx, by = cx + (r - 4.4) * math.cos(a), cy + (r - 4.4) * math.sin(a)
+        paint(card, ellipse_mask(bx, by, 2.2, 2.2), (255, 244, 186, 215))
+        paint(card, ellipse_mask(bx + 0.6, by + 0.7, 1.3, 1.3), (110, 68, 22, 165))
+    field = ellipse_mask(cx, cy, r - 10.0, r - 10.0)
+    paint(card, field, radial([(0, (150, 54, 90)), (0.42, (98, 30, 72)), (0.78, (60, 15, 46)), (1, (32, 8, 26))], cx - 10, cy - 14, 64, 64))
+    paint(card, ImageChops.subtract(ellipse_mask(cx, cy, r - 10.0, r - 10.0), ellipse_mask(cx, cy, r - 12.6, r - 12.6)), gold_fill(cx - r, cy - r, cx + r, cy + r))
+    # tiny crown on top
+    draw_crown(card, cx, cy - 28.5, s=0.24, shadow=False)
+    # multiplication cross, drawn as two gold bars
+    px0, py0 = cx - 19.0, cy + 1.5
+    for sgn in (-1, 1):
+        bar = [(px0 - 8.2, py0 - 8.2 * sgn), (px0 + 8.2, py0 + 8.2 * sgn)]
+        paint(card, line_mask(bar, 8.8), INK)
+        paint(card, line_mask(bar, 5.4), gold_fill(px0 - 10, py0 - 10, px0 + 10, py0 + 10))
+        paint(card, line_mask([(bar[0][0] - 0.6, bar[0][1] - 0.6), (bar[1][0] - 0.6, bar[1][1] - 0.6)], 1.8), (255, 250, 214, 190), blur=0.5)
+    num_fill = linear([(0, (255, 250, 214)), (0.38, (255, 230, 136)), (0.72, (230, 176, 68)), (1, (255, 242, 176))], (cx, cy - 16), (cx, cy + 20))
+    draw_text(card, str(good["counts"]), "num", 52, cx + 9.0, cy + 1.5, fill=num_fill, stroke=2.2, stroke_fill=(30, 10, 14), shadow=(1.4, 2.0, (10, 4, 6, 170), 1.2))
+    gfill = linear([(0, (255, 250, 226)), (0.5, (246, 226, 172)), (1, (226, 194, 122))], (cx, cy + 22), (cx, cy + 40))
+    draw_text(card, good["equiv_zh"], "kai", 21.0, cx, cy + 31.5, fill=gfill, stroke=1.4, stroke_fill=(26, 10, 8), shadow=(1.0, 1.6, (10, 4, 6, 160), 1.0))
+
+
+def draw_royal_ribbon(card, good):
+    pal = ROYAL_PAL
+    x0, x1 = 128, 672
+    y0, y1 = 924, 1004
+    cy = 964.0
+    tails = [
+        [(x0, 938), (82, 938), (102, cy), (82, 994), (x0, 994)],
+        [(x1, 938), (718, 938), (698, cy), (718, 994), (x1, 994)],
+    ]
+    sh = blank_mask()
+    sd = ImageDraw.Draw(sh)
+    sd.rounded_rectangle(B(x0, y0, x1, y1), radius=9 * SS, fill=255)
+    for t in tails:
+        sd.polygon([P(*p) for p in t], fill=255)
+    paint(card, offset_mask(sh, 0, 6 * SS), (24, 14, 8, 120), blur=6)
+    for t in tails:
+        paint(card, poly_mask(t), linear([(0, pal["tail_top"]), (0.55, pal["tail_mid"]), (1, pal["tail_bot"])], (0, 938), (0, 994)))
+        stroke_poly(card, t, INK, 5.0)
+        stroke_poly(card, t, GOLD, 2.2)
+    for sx, sy in ((100, 964), (700, 964)):
+        draw_sparkle(card, sx, sy, 5.0, color=(255, 234, 168, 215), core=(255, 250, 228, 235))
+    for f in ([(x0, 986), (x0, 994), (x0 - 12, 994)], [(x1, 986), (x1, 994), (x1 + 12, 994)]):
+        paint(card, poly_mask(f), (18, 9, 5, 150))
+    bm = rrect_mask(x0, y0, x1, y1, 9)
+    paint(card, bm, linear([(0, pal["ban_top"]), (0.48, pal["ban_mid"]), (1, pal["ban_bot"])], (0, y0), (0, y1)))
+    paint(card, bm, linear([(0, (255, 255, 244, 52)), (0.3, (255, 255, 244, 12)), (0.55, (255, 255, 244, 0))], (0, y0), (0, y0 + 46)))
+    paint(card, bm, radial([(0, (0, 0, 0, 0)), (0.62, (0, 0, 0, 0)), (1, (0, 0, 0, 62))], 400, cy, 290, 46))
+    gold = gold_fill(0, 0, CW, CH)
+    paint(card, rrect_ring(x0, y0, x1, y1, 9, 5.2), gold)
+    paint(card, rrect_ring(x0 - 1.6, y0 - 1.6, x1 + 1.6, y1 + 1.6, 10.6, 1.7), (22, 13, 8, 235))
+    paint(card, rrect_ring(x0 + 6.8, y0 + 6.8, x1 - 6.8, y1 - 6.8, 4.0, 1.1), (252, 232, 160, 115))
+    # content: crown + 皇家货物 + [违禁品 pill] + diamond + ROYAL GOODS
+    icon_w = 28.0
+    zh = "皇家货物"
+    zw = text_width(zh, "kai", 39)
+    pill_w = 84.0
+    en = "ROYAL GOODS"
+    ew = text_width(en, "latin", 20.5, 2.3)
+    g1, g2, g3, g4, dgap = 7.0, 8.0, 8.0, 8.0, 7.0
+    total = icon_w + g1 + zw + g2 + pill_w + g3 + dgap + g4 + ew
+    x = 400.0 - total / 2.0
+    draw_crown(card, x + icon_w / 2.0, cy + 2.0, s=0.43, shadow=False)
+    x += icon_w + g1
+    txt_fill = linear([(0, (255, 251, 230)), (0.5, (252, 236, 188)), (1, (236, 208, 138))], (0, 940), (0, 990))
+    draw_text(card, zh, "kai", 39, x + zw / 2.0, cy + 0.5, fill=txt_fill, stroke=2.4, stroke_fill=(24, 12, 8), shadow=(1.6, 2.5, (12, 6, 4, 165), 1.6))
+    x += zw + g2
+    pill = rrect_mask(x, cy - 16.5, x + pill_w, cy + 16.5, 9)
+    paint(card, pill, linear([(0, (212, 74, 68)), (0.5, (162, 40, 46)), (1, (96, 18, 26))], (x, cy - 16), (x, cy + 16)))
+    paint(card, pill, linear([(0, (255, 236, 210, 70)), (0.35, (255, 236, 210, 10)), (0.5, (255, 236, 210, 0))], (x, cy - 16), (x, cy + 2)))
+    paint(card, rrect_ring(x, cy - 16.5, x + pill_w, cy + 16.5, 9, 2.6), gold_fill(x, cy - 16, x + pill_w, cy + 16))
+    paint(card, rrect_ring(x - 1.0, cy - 17.5, x + pill_w + 1.0, cy + 17.5, 10, 1.2), (22, 11, 7, 230))
+    draw_text(card, "违禁品", "kai", 22, x + pill_w / 2.0, cy + 0.5, fill=(255, 247, 218), stroke=1.5, stroke_fill=(52, 10, 12), shadow=(1.0, 1.6, (20, 6, 6, 160), 1.0))
+    x += pill_w + g3
+    draw_diamond(card, x + dgap / 2.0, cy, 4.6, GOLD_LIGHT, INK, 1.3)
+    x += dgap + g4
+    draw_text(card, en, "latin", 20.5, x + ew / 2.0, cy, fill=txt_fill, tracking=2.3, stroke=1.5, stroke_fill=(24, 12, 8), shadow=(1.4, 2.0, (12, 6, 4, 150), 1.4))
+
+
+# ---------------------------------------------------------------------------
+# Royal apple (green / golden) + first royal card (test render)
+# ---------------------------------------------------------------------------
+APPLE_STYLES = {
+    "green": dict(
+        light=(240, 248, 180), mid=(196, 224, 104), dark=(124, 170, 56), deep=(62, 106, 34), shadow=(24, 56, 20),
+        hi=(255, 253, 208), stem=(112, 74, 34), stem_hi=(180, 130, 68), stem_dk=(60, 36, 16),
+        leaf_light=(188, 214, 104), leaf_dark=(72, 110, 40),
+    ),
+    "gold": dict(
+        light=(255, 250, 210), mid=(255, 226, 124), dark=(236, 180, 68), deep=(176, 110, 34), shadow=(92, 48, 14),
+        hi=(255, 255, 246), stem=(122, 74, 26), stem_hi=(220, 172, 86), stem_dk=(66, 34, 12),
+        leaf_light=(208, 208, 106), leaf_dark=(104, 122, 46),
+    ),
+}
+
+
+def draw_fancy_apple(card, cx, cy, w, h, style="green", deep=False, stem_dir=1, leaves=True, leaf_scale=1.0):
+    st = APPLE_STYLES[style]
+    pts = apple_pts(cx, cy, w, h)
+    m = poly_mask(pts)
+    if deep:
+        c0 = _mix(st["mid"], st["dark"], 0.30)
+        c1 = _mix(st["dark"], st["deep"], 0.30)
+        c2 = _mix(st["deep"], st["shadow"], 0.30)
+        c3 = st["shadow"]
+    else:
+        c0, c1, c2, c3 = st["light"], st["mid"], st["deep"], st["shadow"]
+    paint(card, m, linear([(0, c0), (0.28, c1), (0.62, st["dark"] if not deep else c1), (0.84, st["deep"] if not deep else c2), (1, c3)], (cx - 0.55 * w, cy - 0.6 * h), (cx + 0.55 * w, cy + 0.6 * h)))
+    # warm upper-left highlight
+    paint(card, m, radial([(0, (*st["hi"], 225)), (0.38, (*st["light"], 130)), (0.72, (*st["mid"], 38)), (1, (*st["mid"], 0))], cx - 0.26 * w, cy - 0.28 * h, 0.60 * w, 0.60 * h))
+    # lower-right core shadow
+    paint(card, m, radial([(0, (*st["shadow"], 185)), (0.5, (*st["shadow"], 90)), (1, (*st["shadow"], 0))], cx + 0.33 * w, cy + 0.35 * h, 0.64 * w, 0.64 * h))
+    # reflected crimson rim light from the cushion
+    paint(card, m, radial([(0, (255, 146, 100, 100)), (0.55, (255, 136, 96, 36)), (1, (255, 136, 96, 0))], cx + 0.16 * w, cy + 0.46 * h, 0.52 * w, 0.28 * h))
+    # speculars
+    spec1 = ImageChops.multiply(poly_mask(ellipse_poly(cx - 0.25 * w, cy - 0.27 * h, 0.125 * w, 0.075 * h, angle=-28)), m)
+    paint(card, spec1, (*st["hi"], 180), blur=3.0)
+    spec2 = ImageChops.multiply(poly_mask(ellipse_poly(cx - 0.29 * w, cy - 0.315 * h, 0.050 * w, 0.030 * h, angle=-28)), m)
+    paint(card, spec2, (255, 255, 248, 240), blur=1.4)
+    if style == "gold":
+        for t, off, ang in ((-0.10, 0.10, -30), (0.14, 0.16, -30), (0.24, 0.06, -30)):
+            paint(card, ImageChops.multiply(poly_mask(ellipse_poly(cx + t * w, cy + off * h, 0.075 * w, 0.028 * h, angle=ang)), m), (255, 254, 238, 195), blur=2.0)
+        for t, off in ((-0.20, -0.05), (0.10, -0.18), (0.26, 0.12)):
+            draw_sparkle(card, cx + t * w, cy + off * h, 5.4, color=(255, 250, 214, 225), core=(255, 255, 250, 245))
+        paint(card, m, radial([(0, (255, 130, 96, 115)), (0.5, (230, 90, 80, 42)), (1, (230, 90, 80, 0))], cx + 0.22 * w, cy + 0.44 * h, 0.46 * w, 0.26 * h))
+    else:
+        for t, off in ((-0.06, 0.12), (0.10, 0.20), (0.22, 0.10), (-0.18, 0.22), (0.05, 0.32), (0.28, 0.25)):
+            paint(card, ImageChops.multiply(ellipse_mask(cx + t * w, cy + off * h, 1.8, 1.8), m), (*st["hi"], 100))
+        # dew drops
+        for dx, dy, rr in ((0.10, 0.12, 5.0), (-0.30, 0.06, 3.6)):
+            px, py = cx + dx * w, cy + dy * h
+            paint(card, ellipse_mask(px, py, rr, rr * 1.15), (176, 218, 168, 135))
+            paint(card, ellipse_mask(px - rr * 0.3, py - rr * 0.35, rr * 0.34, rr * 0.3), (255, 255, 250, 245))
+            paint(card, ellipse_mask(px + rr * 0.25, py + rr * 0.35, rr * 0.28, rr * 0.22), (255, 236, 176, 170))
+    # top dimple crease
+    crease = catmull_rom([(cx - 0.13 * w, cy - 0.43 * h), (cx - 0.02 * w, cy - 0.38 * h), (cx + 0.10 * w, cy - 0.43 * h)], False, 8)
+    paint(card, ImageChops.multiply(line_mask(crease, 5.0), m), (*st["shadow"], 190), blur=1.6)
+    # stem
+    sx, sy = cx - 0.015 * w * stem_dir, cy - 0.40 * h
+    stem_pts = [(sx, sy), (sx + 0.035 * w * stem_dir, sy - 0.09 * h), (sx + 0.10 * w * stem_dir, sy - 0.17 * h)]
+    stem = catmull_rom(stem_pts, False, 10)
+    paint(card, line_mask(stem, 0.105 * w * 0.52), INK, blur=0.4)
+    paint(card, line_mask(stem, 0.105 * w * 0.34), st["stem"] + (255,))
+    paint(card, line_mask([(p[0] - 1.2, p[1] - 1.0) for p in stem], 3.2), st["stem_hi"] + (230,))
+    paint(card, ellipse_mask(sx, sy + 1.5, 8.0, 5.2), st["stem_dk"] + (255,))
+    paint(card, ellipse_mask(sx, sy, 7.2, 4.6), st["stem"] + (255,))
+    if leaves:
+        base = (sx + 0.06 * w * stem_dir, sy - 0.055 * h)
+        draw_leaf(card, base[0], base[1], 0.54 * w * leaf_scale, 0.30 * w * leaf_scale, -34 * stem_dir, c_light=st["leaf_light"], c_dark=st["leaf_dark"], ow=3.8)
+        draw_leaf(card, base[0] - 0.01 * w * stem_dir, base[1] - 2, 0.34 * w * leaf_scale, 0.20 * w * leaf_scale, 198 * stem_dir, c_light=_mix(st["leaf_light"], st["leaf_dark"], 0.25), c_dark=st["leaf_dark"], ow=3.4)
+    stroke_poly(card, pts, INK, 5.6)
+
+
+def illustrate_royal_green_apple(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    # royal seal badge resting on the cushion
+    draw_sheriff_star(layer, 236, 556, r=17.0, crown_s=0.30)
+    # two green apples (counts as 2 apples)
+    royal_contact(layer, 330, 538, 72, 15)
+    draw_fancy_apple(layer, 322, 456, 152, 162, style="green", deep=True, stem_dir=-1, leaf_scale=0.86)
+    royal_contact(layer, 452, 568, 92, 17)
+    draw_fancy_apple(layer, 444, 474, 194, 204, style="green", deep=False, stem_dir=1, leaf_scale=1.0)
+    draw_crown(layer, 450, 386, s=0.80, tilt=-7.0)
+    # blossom on the twig
+    twig = catmull_rom([(500, 382), (524, 374), (540, 358)], False, 8)
+    paint(layer, line_mask(twig, 4.4), INK)
+    paint(layer, line_mask(twig, 2.2), (108, 72, 36, 255))
+    draw_blossom(layer, 544, 352, 12.5)
+    for sx, sy, sr in ((250, 330, 6.5), (590, 346, 5.5), (606, 430, 5.0), (286, 404, 4.6), (330, 312, 5.0)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
+# ---------------------------------------------------------------------------
+# Royal card renderer
+# ---------------------------------------------------------------------------
+def render_royal_card(good):
+    key = good["key"]
+    seed = sum(ord(ch) * (i + 7) for i, ch in enumerate(key)) + 101
+    use_canvas(800, 1120, 2)
+    card = Image.new("RGBA", (PW, PH), (0, 0, 0, 0))
+    draw_card_frame(card, "royal", seed)
+    draw_royal_frame_trim(card)
+    draw_royal_banner(card, good)
+    draw_arch_frame_and_illustration(card, good, seed)
+    draw_royal_count_badge(card, good)
+    draw_royal_nameplate(card, good)
+    draw_stats(card, good)
+    draw_royal_ribbon(card, good)
+    draw_flavor(card, good, "royal")
+    draw_parchment_corner_sprays(card, "royal")
+    card = apply_grain(card, seed + 77, 4.2)
+    small = card.resize((CARD_FINAL_W, CARD_FINAL_H), Image.LANCZOS)
+    small = apply_grain(small, seed + 99, 1.4)
+    return small
+
+
+# ---------------------------------------------------------------------------
+# Royal frame trim + royal illustrations: golden apple, Gouda, Bleu
+# ---------------------------------------------------------------------------
+def draw_royal_frame_trim(card):
+    """Small gold beads along the royal band (a regal trim absent on normal cards)."""
+    pts = []
+    for y in range(84, 1040, 58):
+        pts.append((20.0, float(y)))
+        pts.append((780.0, float(y)))
+    for x in range(84, 720, 58):
+        pts.append((float(x), 20.0))
+        pts.append((float(x), 1100.0))
+    for px, py in pts:
+        paint(card, ellipse_mask(px + 0.6, py + 0.8, 2.7, 2.7), (28, 11, 9, 175), blur=0.6)
+        paint(card, ellipse_mask(px, py, 2.5, 2.5), radial([(0, (255, 250, 210)), (0.55, (246, 208, 110)), (1, (156, 102, 28))], px - 1.0, py - 1.0, 5.0, 5.0))
+
+
+def illustrate_royal_golden_apple(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    draw_sheriff_star(layer, 236, 556, r=17.0, crown_s=0.30)
+    # three golden apples (counts as 3 apples)
+    royal_contact(layer, 330, 538, 68, 14)
+    draw_fancy_apple(layer, 318, 458, 144, 152, style="gold", deep=False, stem_dir=-1, leaf_scale=0.86)
+    royal_contact(layer, 548, 535, 62, 13)
+    draw_fancy_apple(layer, 548, 460, 136, 144, style="gold", deep=False, stem_dir=1, leaf_scale=0.82)
+    royal_contact(layer, 448, 574, 90, 17)
+    draw_fancy_apple(layer, 438, 478, 188, 196, style="gold", deep=False, stem_dir=1, leaf_scale=1.0)
+    draw_crown(layer, 446, 390, s=0.84, tilt=8.0)
+    for sx, sy, sr in ((248, 332, 6.8), (598, 340, 6.0), (612, 424, 5.2), (286, 404, 5.0), (334, 306, 5.2), (566, 296, 5.0), (598, 478, 4.6)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
+def draw_gouda_wheel(card, cx, cy, rx, ry, h, seed=0):
+    """Whole red-wax Gouda wheel with a gold royal seal and crown stamp."""
+    bottom = ellipse_mask(cx, cy + h, rx, ry)
+    side_rect = rrect_mask(cx - rx, cy, cx + rx, cy + h, 0)
+    body = ImageChops.lighter(bottom, side_rect)
+    paint(card, body, linear([(0, (250, 128, 76)), (0.36, (224, 84, 48)), (0.7, (172, 48, 28)), (1, (104, 22, 14))], (cx - rx * 0.9, cy + 10), (cx + rx * 0.95, cy + h + ry * 0.8)))
+    paint(card, body, radial([(0, (255, 224, 160, 165)), (0.4, (255, 184, 120, 66)), (1, (255, 170, 100, 0))], cx - rx * 0.52, cy + 40, rx * 0.75, h * 0.8))
+    paint(card, body, linear([(0, (70, 14, 8, 0)), (0.62, (70, 14, 8, 0)), (1, (56, 10, 6, 165))], (0, cy + h * 0.35), (0, cy + h + ry)))
+    # red-wax grooves
+    for dy in (h * 0.30, h * 0.56, h * 0.82):
+        g = arc_pts(cx, cy + dy, rx * 0.985, ry * 0.98, 8, 172)
+        paint(card, ImageChops.multiply(line_mask(g, 3.2), body), (112, 28, 12, 110), blur=1.0)
+        g2 = arc_pts(cx, cy + dy - 4.0, rx * 0.985, ry * 0.98, 10, 170)
+        paint(card, ImageChops.multiply(line_mask(g2, 1.8), body), (255, 176, 130, 100), blur=0.8)
+    for dx, dy, rr in ((-0.62, 0.34, 3.2), (-0.32, 0.5, 3.0), (0.1, 0.6, 3.4), (0.46, 0.42, 3.0), (0.7, 0.3, 2.6), (-0.72, 0.62, 2.6), (0.22, 0.82, 2.6)):
+        px, py = cx + dx * rx, cy + dy * h
+        paint(card, ImageChops.multiply(ellipse_mask(px, py, rr * 1.3, rr * 1.1), body), (104, 24, 10, 115), blur=1.0)
+        paint(card, ImageChops.multiply(ellipse_mask(px - 1.2, py - 1.2, rr * 0.7, rr * 0.6), body), (255, 176, 130, 125), blur=0.7)
+    # glossy wax shine on the lit side
+    paint(card, ImageChops.multiply(ellipse_mask(cx - rx * 0.52, cy + h * 0.44, rx * 0.14, h * 0.36, angle=-8), body), (255, 240, 214, 120), blur=5.0)
+    paint(card, line_mask([(cx - rx, cy + 1), (cx - rx, cy + h)], 5.4), INK)
+    paint(card, line_mask([(cx + rx, cy + 1), (cx + rx, cy + h)], 5.4), INK)
+    paint(card, line_mask(arc_pts(cx, cy + h, rx, ry, 0, 180), 5.4), INK)
+    # top rind face
+    top = ellipse_mask(cx, cy, rx, ry)
+    paint(card, top, linear([(0, (255, 156, 96)), (0.4, (244, 104, 62)), (0.74, (202, 64, 36)), (1, (134, 30, 18))], (cx - rx * 0.8, cy - ry), (cx + rx * 0.85, cy + ry)))
+    paint(card, top, radial([(0, (255, 240, 196, 190)), (0.42, (255, 214, 152, 64)), (1, (255, 200, 140, 0))], cx - rx * 0.38, cy - ry * 0.42, rx * 0.75, ry * 1.1))
+    paint(card, top, radial([(0, (94, 20, 10, 0)), (0.66, (94, 20, 10, 0)), (1, (82, 16, 8, 120))], cx + rx * 0.12, cy + ry * 0.12, rx * 1.08, ry * 1.25))
+    paint(card, ImageChops.multiply(line_mask(ellipse_poly(cx, cy, rx * 0.84, ry * 0.80), 3.2, closed=True), top), (126, 34, 14, 140), blur=1.2)
+    paint(card, ImageChops.multiply(line_mask(arc_pts(cx, cy, rx * 0.84, ry * 0.80, 192, 330), 1.8), top), (255, 208, 160, 135), blur=0.8)
+    # gold royal seal ring + crown stamp pressed into the top
+    paint(card, ImageChops.multiply(ellipse_mask(cx, cy + 2, 48, 20), top), (118, 30, 12, 125), blur=1.4)
+    paint(card, ImageChops.multiply(line_mask(ellipse_poly(cx, cy + 2, 46, 19), 4.4, closed=True), top), gold_fill(cx - 48, cy - 20, cx + 48, cy + 24))
+    paint(card, ImageChops.multiply(line_mask(ellipse_poly(cx, cy + 2, 39, 15.5), 1.8, closed=True), top), (98, 26, 10, 170))
+    draw_crown(card, cx, cy + 1, s=0.46, shadow=False)
+    paint(card, ImageChops.multiply(line_mask(arc_pts(cx, cy, rx * 0.96, ry * 0.94, 196, 292), 3.8), top), (255, 248, 216, 165), blur=1.6)
+    stroke_ellipse(card, cx, cy, rx, ry, INK, 5.4)
+
+
+def draw_gouda_wedge(card, tip, r, a0, a1, rind=17.0):
+    """Cut wedge of Gouda: deep red wax rind, creamy pale face with holes."""
+    tx, ty = tip
+    paint(card, ellipse_mask(tx + r * 0.66, ty + r * 0.58 + 14, r * 0.78, 18), (28, 5, 12, 175), blur=9)
+    inner_arc = arc_pts(tx, ty, r, r, a0, a1, 44)
+    outer_arc = arc_pts(tx, ty, r + rind, r + rind, a0, a1, 44)
+    rind_poly = outer_arc + inner_arc[::-1]
+    rim = poly_mask(rind_poly)
+    paint(card, rim, linear([(0, (255, 152, 90)), (0.42, (232, 90, 52)), (0.8, (176, 50, 28)), (1, (112, 24, 14))], (tx + r * 0.55, ty - r * 0.6), (tx + r + rind, ty + r * 0.7)))
+    paint(card, rim, radial([(0, (255, 236, 178, 150)), (0.5, (255, 216, 136, 44)), (1, (255, 210, 120, 0))], tx + r * 0.75, ty - r * 0.35, r * 0.7, r * 0.7))
+    stroke_poly(card, rind_poly, INK, 5.2)
+    for t in np.linspace(0.1, 0.9, 8):
+        a = math.radians(a0 + (a1 - a0) * t)
+        px, py = tx + (r + rind * 0.48) * math.cos(a), ty + (r + rind * 0.48) * math.sin(a)
+        paint(card, ellipse_mask(px, py, 2.6, 2.6), (108, 24, 10, 130))
+        paint(card, ellipse_mask(px - 0.8, py - 0.8, 1.4, 1.4), (255, 184, 136, 140))
+    face_poly = [tip] + inner_arc
+    fm = poly_mask(face_poly)
+    paint(card, fm, linear([(0, (255, 247, 202)), (0.42, (253, 232, 162)), (0.78, (242, 208, 122)), (1, (224, 178, 86))], (tx, ty - r * 0.4), (tx + r, ty + r * 0.55)))
+    paint(card, fm, radial([(0, (255, 254, 236, 185)), (0.5, (255, 248, 210, 56)), (1, (255, 240, 182, 0))], tx + r * 0.28, ty - r * 0.22, r * 0.72, r * 0.72))
+    paint(card, fm, radial([(0, (160, 100, 30, 0)), (0.6, (160, 100, 30, 0)), (1, (132, 80, 22, 120))], tx + r * 0.85, ty + r * 0.25, r * 1.15, r * 1.15))
+    paint(card, ImageChops.multiply(line_mask([tip, inner_arc[0]], 4.0), fm), (196, 140, 54, 110), blur=1.6)
+    paint(card, ImageChops.multiply(line_mask([tip, inner_arc[-1]], 4.0), fm), (196, 140, 54, 120), blur=1.6)
+    # eyes (holes)
+    for rr, aa, hr in ((0.42, -17, 12.0), (0.66, 4, 14.0), (0.54, 22, 9.8), (0.84, -11, 8.4), (0.80, 24, 7.6), (0.30, 14, 6.4)):
+        hx, hy = tx + rr * r * math.cos(math.radians(aa)), ty + rr * r * math.sin(math.radians(aa))
+        ang = aa * 0.28
+        hp = ellipse_poly(hx, hy, hr * 1.14, hr, angle=ang)
+        hm = poly_mask(hp)
+        paint(card, hm, radial([(0, (126, 78, 22)), (0.52, (166, 110, 36)), (0.84, (212, 162, 70)), (1, (244, 214, 128))], hx - hr * 0.38, hy - hr * 0.42, hr * 2.0, hr * 1.8))
+        hl = poly_mask(ellipse_poly(hx + hr * 0.28, hy + hr * 0.34, hr * 0.86, hr * 0.66, angle=ang))
+        paint(card, ImageChops.multiply(hl, hm), (255, 246, 198, 115), blur=2.0)
+        stroke_poly(card, hp, (110, 68, 20), 3.0)
+    paint(card, ImageChops.multiply(line_mask(arc_pts(tx, ty, r - 4.5, r - 4.5, a0 + 6, a1 - 6), 3.4), fm), (255, 250, 214, 150), blur=1.6)
+    stroke_poly(card, face_poly, INK, 5.2)
+
+
+def illustrate_royal_gouda_cheese(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    draw_sheriff_star(layer, 234, 558, r=17.0, crown_s=0.30)
+    # whole Gouda wheel + cut wedge (counts as 2 cheeses)
+    royal_contact(layer, 450, 572, 104, 20)
+    draw_gouda_wheel(layer, 450, 446, 106, 42, 86, seed=seed)
+    royal_contact(layer, 388, 568, 84, 16)
+    draw_gouda_wedge(layer, (314, 494), 112, -34, 35, 17)
+    # red grapes and leaves on the right of the cushion
+    draw_leaf(layer, 554, 556, 46, 22, -32, c_light=(172, 196, 96), c_dark=(74, 106, 42), ow=3.0)
+    draw_leaf(layer, 594, 552, 40, 20, -150, c_light=(158, 184, 86), c_dark=(68, 98, 40), ow=2.8)
+    for gx, gy, gr, sd in ((566, 548, 11.5, 1), (586, 556, 11.0, 2), (552, 560, 10.5, 3), (574, 566, 11.5, 4), (594, 566, 9.6, 5), (562, 574, 9.0, 6)):
+        paint(layer, ellipse_mask(gx + 1.5, gy + 2.4, gr, gr * 0.95), (24, 4, 10, 175), blur=3.0)
+        gm = ellipse_mask(gx, gy, gr, gr * 0.95)
+        paint(layer, gm, radial([(0, (250, 160, 196)), (0.32, (206, 84, 130)), (0.68, (140, 36, 78)), (1, (66, 12, 40))], gx - gr * 0.36, gy - gr * 0.4, gr * 2.1, gr * 2.0))
+        paint(layer, ImageChops.multiply(ellipse_mask(gx - gr * 0.34, gy - gr * 0.38, gr * 0.34, gr * 0.24, angle=-30), gm), (255, 244, 232, 210), blur=0.8)
+        stroke_ellipse(layer, gx, gy, gr, gr * 0.95, INK, 3.2)
+    paint(layer, line_mask([(566, 542), (568, 532), (576, 526)], 5.0), INK)
+    paint(layer, line_mask([(566, 542), (568, 532), (576, 526)], 2.8), (104, 108, 46, 255))
+    # a couple of crumbs
+    for cx_, cy_, rr in ((304, 562, 4.2), (476, 566, 3.6)):
+        paint(layer, ellipse_mask(cx_, cy_, rr, rr * 0.8), (252, 230, 150, 255))
+        stroke_ellipse(layer, cx_, cy_, rr, rr * 0.8, (116, 78, 30), 2.0)
+    for sx, sy, sr in ((252, 330, 6.4), (608, 342, 6.0), (598, 424, 5.0), (296, 398, 4.8), (330, 312, 5.0)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
+def draw_bleu_wedge(card, tip, r, a0, a1, rind=15.0, seed=0, shadow=True):
+    """Original blue-cheese wedge: ivory paste, blue-teal veins, grey natural rind."""
+    tx, ty = tip
+    if shadow:
+        paint(card, ellipse_mask(tx + r * 0.62, ty + r * 0.62, r * 0.70, 19), (26, 5, 12, 175), blur=10)
+    inner_arc = arc_pts(tx, ty, r, r, a0, a1, 44)
+    outer_arc = arc_pts(tx, ty, r + rind, r + rind, a0, a1, 44)
+    rind_poly = outer_arc + inner_arc[::-1]
+    rim = poly_mask(rind_poly)
+    paint(card, rim, linear([(0, (212, 196, 166)), (0.4, (164, 148, 118)), (0.78, (110, 96, 74)), (1, (62, 52, 38))], (tx + r * 0.55, ty - r * 0.65), (tx + r + rind, ty + r * 0.7)))
+    paint(card, rim, radial([(0, (255, 246, 218, 135)), (0.5, (255, 232, 194, 38)), (1, (255, 220, 180, 0))], tx + r * 0.75, ty - r * 0.4, r * 0.7, r * 0.7))
+    stroke_poly(card, rind_poly, INK, 5.2)
+    rng = np.random.default_rng(seed + 17)
+    for t in np.linspace(0.07, 0.93, 13):
+        a = math.radians(a0 + (a1 - a0) * t)
+        rr = r + rind * rng.uniform(0.22, 0.8)
+        px, py = tx + rr * math.cos(a), ty + rr * math.sin(a)
+        paint(card, ellipse_mask(px, py, rng.uniform(2.2, 3.8), rng.uniform(1.8, 3.0), angle=math.degrees(a)), (82, 68, 50, int(rng.integers(90, 160))), blur=0.8)
+        paint(card, ellipse_mask(px - 0.8, py - 0.8, 1.4, 1.2), (255, 246, 218, 125), blur=0.5)
+    face_poly = [tip] + inner_arc
+    fm = poly_mask(face_poly)
+    paint(card, fm, linear([(0, (255, 252, 234)), (0.4, (251, 243, 212)), (0.74, (237, 224, 178)), (1, (208, 190, 138))], (tx, ty - r * 0.4), (tx + r, ty + r * 0.55)))
+    paint(card, fm, radial([(0, (255, 254, 240, 190)), (0.5, (255, 248, 220, 58)), (1, (255, 240, 190, 0))], tx + r * 0.28, ty - r * 0.22, r * 0.72, r * 0.72))
+    paint(card, fm, radial([(0, (140, 116, 60, 0)), (0.6, (140, 116, 60, 0)), (1, (118, 94, 44, 135))], tx + r * 0.85, ty + r * 0.25, r * 1.15, r * 1.15))
+    paint(card, ImageChops.multiply(line_mask([tip, inner_arc[0]], 4.0), fm), (184, 162, 104, 110), blur=1.6)
+    paint(card, ImageChops.multiply(line_mask([tip, inner_arc[-1]], 4.0), fm), (184, 162, 104, 120), blur=1.6)
+    # soft blue mould blooms
+    for _ in range(8):
+        rr = rng.uniform(0.28, 0.9) * r
+        aa = math.radians(a0 + (a1 - a0) * rng.uniform(0.1, 0.9))
+        bx, by = tx + rr * math.cos(aa), ty + rr * math.sin(aa)
+        paint(card, ImageChops.multiply(ellipse_mask(bx, by, rng.uniform(9, 22), rng.uniform(6, 14), angle=rng.uniform(0, 180)), fm), (86, 136, 150, int(rng.integers(40, 90))), blur=4.5)
+    # main blue veins fanning from the rind towards the tip, with branches
+    ang_mid = (a0 + a1) / 2.0
+    for k, frac in enumerate((0.14, 0.30, 0.47, 0.64, 0.82, 0.96)):
+        start_a = a0 + (a1 - a0) * frac
+        end_a = ang_mid + (frac - 0.5) * (a1 - a0) * 0.42 + rng.uniform(-5, 5)
+        r0 = rng.uniform(0.88, 0.97) * r
+        r1 = rng.uniform(0.12, 0.26) * r
+        sx, sy = tx + r0 * math.cos(math.radians(start_a)), ty + r0 * math.sin(math.radians(start_a))
+        ex, ey = tx + r1 * math.cos(math.radians(end_a)), ty + r1 * math.sin(math.radians(end_a))
+        mx, my = (sx + ex) / 2, (sy + ey) / 2
+        nx, ny = -(ey - sy), (ex - sx)
+        nl = math.hypot(nx, ny) or 1.0
+        wob = r * 0.10 * (1 if k % 2 == 0 else -1)
+        ctrl = [(sx, sy), (mx + nx / nl * wob, my + ny / nl * wob), ((mx + ex) / 2 - nx / nl * wob * 0.5, (my + ey) / 2 - ny / nl * wob * 0.5), (ex, ey)]
+        vein = catmull_rom(ctrl, False, 12)
+        paint(card, ImageChops.multiply(line_mask(vein, max(4.4, r * 0.062)), fm), (40, 86, 112, 195), blur=1.2)
+        paint(card, ImageChops.multiply(line_mask(vein, max(2.6, r * 0.036)), fm), (86, 152, 178, 200), blur=0.8)
+        paint(card, ImageChops.multiply(line_mask([(x - 1.0, y - 1.0) for x, y in vein[:-2]], max(1.4, r * 0.018)), fm), (176, 214, 222, 165), blur=0.5)
+        # branch veins
+        for bt in (0.42, 0.68):
+            ix = int(len(vein) * bt)
+            bx, by = vein[ix]
+            ba = math.degrees(math.atan2(ey - sy, ex - sx)) + (36 if (k + int(bt * 10)) % 2 else -38)
+            bl = r * rng.uniform(0.16, 0.26)
+            b1 = (bx + math.cos(math.radians(ba)) * bl, by + math.sin(math.radians(ba)) * bl)
+            bmid = ((bx + b1[0]) / 2 + rng.uniform(-5, 5), (by + b1[1]) / 2 + rng.uniform(-5, 5))
+            bv = catmull_rom([(bx, by), bmid, b1], False, 8)
+            paint(card, ImageChops.multiply(line_mask(bv, max(2.6, r * 0.032)), fm), (46, 96, 122, 180), blur=1.0)
+            paint(card, ImageChops.multiply(line_mask(bv, max(1.4, r * 0.016)), fm), (112, 172, 192, 170), blur=0.6)
+    # blue speckles along the veins
+    for _ in range(16):
+        rr = rng.uniform(0.2, 0.9) * r
+        aa = math.radians(rng.uniform(a0 + 8, a1 - 8))
+        px, py = tx + rr * math.cos(aa), ty + rr * math.sin(aa)
+        paint(card, ImageChops.multiply(ellipse_mask(px, py, rng.uniform(1.6, 3.4), rng.uniform(1.4, 2.8)), fm), (48, 92, 114, int(rng.integers(110, 190))), blur=0.7)
+    # small craters
+    for rr, aa, hr in ((0.46, 2, 6.4), (0.68, 22, 7.2), (0.58, -16, 5.2), (0.84, 8, 4.6)):
+        hx, hy = tx + rr * r * math.cos(math.radians(aa)), ty + rr * r * math.sin(math.radians(aa))
+        ang = aa * 0.28
+        hp = ellipse_poly(hx, hy, hr * 1.15, hr, angle=ang)
+        hm = poly_mask(hp)
+        paint(card, hm, radial([(0, (58, 82, 92)), (0.5, (98, 122, 126)), (0.84, (162, 174, 158)), (1, (232, 220, 184))], hx - hr * 0.38, hy - hr * 0.42, hr * 2.0, hr * 1.8))
+        paint(card, ImageChops.multiply(poly_mask(ellipse_poly(hx + hr * 0.26, hy + hr * 0.32, hr * 0.8, hr * 0.6, angle=ang)), hm), (255, 250, 218, 110), blur=1.6)
+        stroke_poly(card, hp, (72, 66, 46), 2.8)
+    paint(card, ImageChops.multiply(line_mask(arc_pts(tx, ty, r - 4.5, r - 4.5, a0 + 6, a1 - 6), 3.4), fm), (255, 252, 228, 155), blur=1.6)
+    stroke_poly(card, face_poly, INK, 5.2)
+
+
+def illustrate_royal_bleu_cheese(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    draw_sheriff_star(layer, 226, 556, r=16.5, crown_s=0.29)
+    # three blue-cheese wedges (counts as 3 cheeses)
+    royal_contact(layer, 312, 566, 76, 16)
+    draw_bleu_wedge(layer, (258, 480), 92, -30, 58, rind=14, seed=11)
+    royal_contact(layer, 538, 566, 74, 16)
+    draw_bleu_wedge(layer, (584, 480), 92, 120, 212, rind=14, seed=23)
+    royal_contact(layer, 428, 574, 96, 18)
+    draw_bleu_wedge(layer, (360, 502), 112, -33, 35, rind=15, seed=37)
+    # crumbles and blue-veined chunks
+    for cx_, cy_, rr, sd in ((306, 564, 9.5, 1), (532, 564, 8.6, 2), (556, 552, 7.4, 3), (286, 574, 6.2, 4)):
+        pts = [(cx_ - rr, cy_ + rr * 0.2), (cx_ - rr * 0.5, cy_ - rr * 0.7), (cx_ + rr * 0.6, cy_ - rr * 0.6), (cx_ + rr, cy_ + rr * 0.2), (cx_ + rr * 0.4, cy_ + rr * 0.7), (cx_ - rr * 0.5, cy_ + rr * 0.7)]
+        pts = catmull_rom(pts, True, 8)
+        cm = poly_mask(pts)
+        paint(layer, cm, linear([(0, (255, 250, 226)), (0.6, (240, 228, 184)), (1, (204, 186, 136))], (cx_ - rr, cy_ - rr), (cx_ + rr, cy_ + rr)))
+        paint(layer, ImageChops.multiply(ellipse_mask(cx_ - rr * 0.2, cy_ - rr * 0.1, rr * 0.55, rr * 0.32, angle=20), cm), (66, 126, 152, 175), blur=1.4)
+        paint(layer, ImageChops.multiply(ellipse_mask(cx_ + rr * 0.3, cy_ + rr * 0.3, rr * 0.4, rr * 0.24, angle=-15), cm), (46, 92, 118, 160), blur=1.2)
+        stroke_poly(layer, pts, INK, 3.2)
+    for sx, sy, sr in ((246, 336, 6.4), (604, 342, 6.0), (612, 422, 5.2), (296, 392, 5.0), (340, 310, 4.8)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
+# ---------------------------------------------------------------------------
+# Royal illustrations: rye bread, pumpernickel, royal rooster
+# ---------------------------------------------------------------------------
+def draw_rye_stalk(card, base, tip, bend=(0.0, 0.0), scale=1.0, kernels=9, leaves=True):
+    """Dark rye ear with long awns (original drawing, adapted wheat-style geometry)."""
+    bx, by = base
+    tx, ty = tip
+    ctrl = [
+        (bx, by),
+        (bx * 0.58 + tx * 0.42 + bend[0] * 0.35, by * 0.58 + ty * 0.42 + bend[1] * 0.35),
+        (bx * 0.25 + tx * 0.75 + bend[0], by * 0.25 + ty * 0.75 + bend[1]),
+        (tx, ty),
+    ]
+    center = catmull_rom(ctrl, False, 18)
+    paint(card, line_mask(center, 5.2 * scale), INK)
+    paint(card, line_mask(center, 2.9 * scale), (154, 122, 54, 255))
+    paint(card, line_mask([(x - 1.0 * scale, y - 0.7 * scale) for x, y in center], 1.2 * scale), (234, 206, 134, 225))
+    if leaves:
+        for t0, L, ang, side in ((0.20, 76, 206, -1), (0.32, 68, -28, 1)):
+            ix = int(len(center) * t0)
+            lx, ly = center[ix]
+            draw_leaf(card, lx, ly, L * scale, 15 * scale, ang + (12 if side < 0 else -10), c_light=(170, 184, 112), c_dark=(90, 108, 60), outline=INK, ow=3.2, vein=False)
+    ear = center[int(len(center) * 0.56):]
+    m = len(ear)
+    last_tang = 0.0
+    for i in range(kernels):
+        t = i / max(1, kernels - 1)
+        idx = min(m - 1, int(round(t * (m - 1))))
+        x, y = ear[idx]
+        i0, i1 = max(0, idx - 1), min(m - 1, idx + 1)
+        tang = math.degrees(math.atan2(ear[i1][1] - ear[i0][1], ear[i1][0] - ear[i0][0]))
+        last_tang = tang
+        spread = 8.6 * scale * (1.0 - 0.28 * t)
+        for side in (-1, 1):
+            kx = x + math.cos(math.radians(tang + 90 * side)) * spread
+            ky = y + math.sin(math.radians(tang + 90 * side)) * spread
+            ka = tang + 30 * side
+            kp = ellipse_poly(kx, ky, 11.6 * scale * (1.0 - 0.26 * t), 5.6 * scale * (1.0 - 0.20 * t), angle=ka)
+            km = poly_mask(kp)
+            paint(card, km, linear([(0, (248, 222, 152)), (0.45, (220, 178, 96)), (1, (150, 104, 46))], (kx - 8 * scale, ky - 7 * scale), (kx + 8 * scale, ky + 7 * scale)))
+            kh = poly_mask(ellipse_poly(kx - 2.2 * scale, ky - 2.6 * scale, 4.6 * scale, 2.2 * scale, angle=ka))
+            paint(card, ImageChops.multiply(kh, km), (255, 250, 214, 200), blur=1.2)
+            stroke_poly(card, kp, (86, 58, 24), 2.4)
+            aa = tang + 22 * side
+            alen = (44 + 12 * (1 - t)) * scale
+            ap0 = (kx + math.cos(math.radians(aa)) * 5 * scale, ky + math.sin(math.radians(aa)) * 5 * scale)
+            ap1 = (kx + math.cos(math.radians(aa)) * alen, ky + math.sin(math.radians(aa)) * alen)
+            am = ((ap0[0] + ap1[0]) / 2 + 2 * side * scale, (ap0[1] + ap1[1]) / 2 - 2 * scale)
+            paint(card, line_mask(catmull_rom([ap0, am, ap1], False, 8), 1.7 * scale), (204, 172, 100, 215))
+    x, y = ear[-1]
+    kp = ellipse_poly(x + math.cos(math.radians(last_tang)) * 6 * scale, y + math.sin(math.radians(last_tang)) * 6 * scale, 6.4 * scale, 11.8 * scale, angle=last_tang)
+    paint(card, poly_mask(kp), linear([(0, (250, 224, 154)), (1, (160, 112, 48))], (x - 7 * scale, y - 7 * scale), (x + 7 * scale, y + 7 * scale)))
+    stroke_poly(card, kp, (86, 58, 24), 2.4)
+    a0 = (x + math.cos(math.radians(last_tang)) * 14 * scale, y + math.sin(math.radians(last_tang)) * 14 * scale)
+    a1 = (x + math.cos(math.radians(last_tang)) * 56 * scale, y + math.sin(math.radians(last_tang)) * 56 * scale)
+    paint(card, line_mask([a0, a1], 1.8 * scale), (204, 172, 100, 215))
+
+
+def loaf_shape(cx, cy, w, h, angle=0.0, shape="oval", seed=0, n=14):
+    raw = []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        if shape == "rect":
+            ca, sa = math.cos(a), math.sin(a)
+            rr = 1.0 / (abs(ca) ** 3.4 + abs(sa) ** 3.4) ** (1.0 / 3.4)
+            raw.append((ca * w * 0.5 * rr, sa * h * 0.5 * rr))
+        else:
+            rr = 1.0 + 0.045 * math.sin(3 * a + 0.6 + seed * 1.3)
+            raw.append((math.cos(a) * w * 0.52 * rr, math.sin(a) * h * 0.5 * rr))
+    raw = rotate_pts(raw, angle)
+    return catmull_rom([(cx + x, cy + y) for x, y in raw], True, 10)
+
+
+def draw_dark_loaf(card, cx, cy, w, h, angle=0.0, seed=0, super_dark=False, shape="oval"):
+    """Dark rye / pumpernickel loaf: oval or rounded-rectangle, scored and seeded."""
+    if super_dark:
+        L, M, D, E, S = (182, 128, 76), (122, 74, 40), (74, 40, 22), (38, 20, 11), (16, 8, 4)
+        hi = (238, 188, 130)
+        seed_light, seed_dark = (204, 160, 104), (58, 32, 16)
+        flour_amt = 0.0
+    else:
+        L, M, D, E, S = (240, 194, 130), (198, 136, 72), (132, 78, 38), (76, 38, 18), (36, 16, 8)
+        hi = (255, 230, 178)
+        seed_light, seed_dark = (208, 162, 96), (64, 36, 16)
+        flour_amt = 1.0
+    pts = loaf_shape(cx, cy, w, h, angle, shape, seed)
+    m = poly_mask(pts)
+    paint(card, m, linear([(0, L), (0.28, M), (0.6, D), (0.84, E), (1, S)], (cx - 0.52 * w, cy - 0.52 * h), (cx + 0.55 * w, cy + 0.55 * h)))
+    paint(card, m, radial([(0, (*hi, 175)), (0.42, (*hi, 66)), (1, (*hi, 0))], cx - 0.20 * w, cy - 0.27 * h, 0.6 * w, 0.55 * h))
+    paint(card, m, radial([(0, (*S, 180)), (0.48, (*S, 84)), (1, (*S, 0))], cx + 0.30 * w, cy + 0.34 * h, 0.68 * w, 0.62 * h))
+    paint(card, m, linear([(0, (255, 200, 130, 0)), (0.72, (255, 190, 110, 0)), (1, (255, 190, 110, 70))], (0, cy - 0.1 * h), (0, cy + 0.5 * h)))
+    rng = np.random.default_rng(seed + 3)
+    if flour_amt > 0:
+        for fx, fy, frx, fry, fa in ((-0.16, -0.31, 0.27, 0.13, 105), (0.10, -0.20, 0.20, 0.10, 70), (-0.30, -0.12, 0.12, 0.08, 65)):
+            paint(card, ImageChops.multiply(ellipse_mask(cx + fx * w, cy + fy * h, frx * w, fry * h), m), (255, 248, 228, fa), blur=11)
+        for _ in range(24):
+            fx, fy = rng.uniform(-0.42, 0.42), rng.uniform(-0.44, 0.10)
+            rr = rng.uniform(1.1, 2.6)
+            paint(card, ImageChops.multiply(ellipse_mask(cx + fx * w, cy + fy * h, rr, rr * 0.8), m), (255, 246, 220, int(rng.integers(90, 180))), blur=0.4)
+    else:
+        # rye meal dusting on pumpernickel
+        for _ in range(20):
+            fx, fy = rng.uniform(-0.4, 0.4), rng.uniform(-0.42, 0.06)
+            rr = rng.uniform(1.2, 2.4)
+            paint(card, ImageChops.multiply(ellipse_mask(cx + fx * w, cy + fy * h, rr, rr * 0.8), m), (232, 196, 146, int(rng.integers(60, 130))), blur=0.4)
+    # scoring slashes
+    a = math.radians(angle)
+    ux, uy = math.cos(a), math.sin(a)
+    vx, vy = -uy, ux
+    for off in (-0.22, 0.0, 0.22):
+        p0 = (cx + ux * off * w - vx * 0.24 * h, cy + uy * off * w - vy * 0.24 * h)
+        p1 = (cx + ux * off * w + vx * 3, cy + uy * off * w + vy * 3)
+        p2 = (cx + ux * off * w + vx * 0.24 * h, cy + uy * off * w + vy * 0.24 * h)
+        cs = catmull_rom([p0, p1, p2], False, 8)
+        paint(card, ImageChops.multiply(line_mask([(x, y + 4.8) for x, y in cs], 5.6), m), (*hi, 145), blur=1.3)
+        paint(card, ImageChops.multiply(line_mask(cs, 8.6), m), (max(0, S[0] + 26), max(0, S[1] + 14), max(0, S[2] + 6), 205), blur=1.1)
+        paint(card, ImageChops.multiply(line_mask([(x, y - 3.0) for x, y in cs], 2.6), m), (max(0, S[0] + 10), max(0, S[1] + 4), max(0, S[2] + 1), 160), blur=0.9)
+    # crust cracks
+    for _ in range(8):
+        x0, y0 = rng.uniform(-0.32, 0.32), rng.uniform(-0.28, 0.28)
+        p0 = (cx + x0 * w, cy + y0 * h)
+        p1 = (p0[0] + rng.uniform(-14, 14), p0[1] + rng.uniform(8, 16))
+        paint(card, ImageChops.multiply(line_mask([p0, p1], 2.0), m), (max(0, S[0] + 18), max(0, S[1] + 8), max(0, S[2] + 3), 115), blur=0.6)
+    # caraway / rye seeds embedded in the crust
+    for i in range(20):
+        t = rng.uniform(0, 2 * math.pi)
+        rad = math.sqrt(rng.uniform(0.02, 0.82))
+        gx = cx + math.cos(t) * rad * 0.42 * w
+        gy = cy + math.sin(t) * rad * 0.40 * h
+        ga = rng.uniform(0, 180)
+        gl = rng.uniform(4.0, 6.6)
+        gm = ImageChops.multiply(ellipse_mask(gx, gy, gl, gl * 0.44, angle=ga), m)
+        paint(card, gm, (*seed_dark, 220), blur=0.5)
+        paint(card, ImageChops.multiply(ellipse_mask(gx - gl * 0.2, gy - gl * 0.18, gl * 0.5, gl * 0.18, angle=ga), m), (*seed_light, 175), blur=0.4)
+    # rim highlight + outline
+    paint(card, ImageChops.multiply(line_mask(arc_pts(cx, cy, 0.43 * w, 0.40 * h, 198, 286), 3.6), m), (*hi, 135), blur=2.0)
+    stroke_poly(card, pts, INK, 5.8)
+
+
+def draw_pumpernickel_slice(card, cx, cy, w, h, angle=-8.0, seed=0):
+    """A thick cut slice of pumpernickel: dark crust rim + dense seeded crumb."""
+    pts = loaf_shape(cx, cy, w, h, angle, "rect", seed, n=16)
+    m = poly_mask(pts)
+    paint(card, offset_mask(m, 3 * SS, 5 * SS), (20, 4, 8, 170), blur=5)
+    paint(card, m, linear([(0, (130, 86, 48)), (0.34, (84, 48, 26)), (0.7, (48, 25, 13)), (1, (22, 10, 5))], (cx - w * 0.5, cy - h * 0.5), (cx + w * 0.5, cy + h * 0.5)))
+    paint(card, m, radial([(0, (240, 186, 124, 155)), (0.45, (224, 164, 100, 46)), (1, (214, 154, 94, 0))], cx - w * 0.22, cy - h * 0.26, w * 0.5, h * 0.5))
+    stroke_poly(card, pts, INK, 5.4)
+    inner_pts = loaf_shape(cx + 1.5, cy + 2.5, w * 0.80, h * 0.74, angle, "rect", seed + 2, n=16)
+    im_ = poly_mask(inner_pts)
+    paint(card, im_, linear([(0, (132, 86, 48)), (0.35, (96, 58, 32)), (0.7, (66, 39, 21)), (1, (38, 22, 12))], (cx - w * 0.36, cy - h * 0.32), (cx + w * 0.36, cy + h * 0.38)))
+    paint(card, im_, radial([(0, (210, 162, 106, 125)), (0.5, (194, 144, 90, 38)), (1, (184, 134, 82, 0))], cx - w * 0.2, cy - h * 0.2, w * 0.5, h * 0.5))
+    paint(card, im_, radial([(0, (24, 12, 6, 145)), (0.5, (28, 14, 7, 70)), (1, (30, 16, 8, 0))], cx + w * 0.2, cy + h * 0.24, w * 0.5, h * 0.5))
+    stroke_poly(card, inner_pts, (28, 14, 7), 3.6)
+    rng = np.random.default_rng(seed + 33)
+    for _ in range(32):
+        gx = cx + rng.uniform(-0.34, 0.34) * w
+        gy = cy + rng.uniform(-0.30, 0.30) * h
+        grx = rng.uniform(2.6, 5.4)
+        gry = rng.uniform(1.4, 2.5)
+        ang = rng.uniform(0, 180)
+        kind = rng.random()
+        colr = (208, 166, 110, 225) if kind < 0.55 else ((170, 122, 74, 220) if kind < 0.8 else (62, 36, 18, 225))
+        paint(card, ImageChops.multiply(ellipse_mask(gx, gy, grx, gry, angle=ang), im_), colr, blur=0.5)
+        if kind < 0.55:
+            paint(card, ImageChops.multiply(ellipse_mask(gx - 0.8, gy - 0.8, grx * 0.5, gry * 0.45, angle=ang), im_), (255, 238, 202, 165), blur=0.4)
+    for _ in range(7):
+        hx = cx + rng.uniform(-0.26, 0.26) * w
+        hy = cy + rng.uniform(-0.22, 0.22) * h
+        hr = rng.uniform(2.4, 4.6)
+        paint(card, ImageChops.multiply(ellipse_mask(hx, hy, hr, hr * 0.82), im_), (28, 14, 7, 195), blur=0.6)
+        paint(card, ImageChops.multiply(ellipse_mask(hx - hr * 0.3, hy - hr * 0.3, hr * 0.45, hr * 0.36), im_), (170, 122, 74, 110), blur=0.5)
+    paint(card, ImageChops.multiply(line_mask(arc_pts(cx, cy, w * 0.44, h * 0.44, 198, 286), 3.6), m), (250, 214, 160, 140), blur=1.6)
+
+
+def _loose_grain(card, gx, gy, ga=18.0, gl=6.0, warm=True):
+    paint(card, ellipse_mask(gx + 1.0, gy + 1.6, gl, 2.9, angle=ga), (18, 6, 8, 140), blur=1.4)
+    if warm:
+        stops = [(0, (250, 222, 160)), (0.5, (208, 164, 92)), (1, (140, 92, 40))]
+    else:
+        stops = [(0, (238, 204, 148)), (0.5, (184, 138, 78)), (1, (110, 68, 30))]
+    paint(card, ellipse_mask(gx, gy, gl, 2.9, angle=ga), radial(stops, gx - 2, gy - 2, 9, 6))
+    stroke_ellipse(card, gx, gy, gl, 2.9, (74, 44, 18), 1.8)
+
+
+def illustrate_royal_rye_bread(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    draw_sheriff_star(layer, 226, 556, r=17.0, crown_s=0.30)
+    # rye stalks behind the loaves
+    draw_rye_stalk(layer, (576, 560), (516, 360), bend=(-14, -4), scale=1.0, kernels=9)
+    draw_rye_stalk(layer, (600, 566), (556, 336), bend=(4, -6), scale=1.06, kernels=10)
+    draw_rye_stalk(layer, (616, 560), (608, 364), bend=(16, -2), scale=0.96, kernels=9)
+    # two dark rye loaves (counts as 2 breads)
+    royal_contact(layer, 332, 516, 76, 15)
+    draw_dark_loaf(layer, 320, 456, 170, 124, angle=-12, seed=seed, super_dark=False, shape="oval")
+    royal_contact(layer, 468, 570, 118, 18)
+    draw_dark_loaf(layer, 462, 494, 264, 154, angle=-5, seed=seed + 3, super_dark=False, shape="oval")
+    draw_crown(layer, 462, 404, s=0.68, tilt=-5.0)
+    for gx, gy, ga, gl in ((314, 566, 20, 6.4), (330, 572, -12, 5.6), (566, 568, 26, 6.0), (588, 560, -18, 5.4), (264, 570, 10, 5.2), (600, 570, 30, 5.0)):
+        _loose_grain(layer, gx, gy, ga, gl, warm=True)
+    draw_leaf(layer, 574, 576, 38, 18, -150, c_light=(170, 190, 100), c_dark=(78, 104, 46), ow=2.8)
+    for sx, sy, sr in ((256, 330, 6.0), (608, 342, 5.6), (302, 398, 4.8), (640, 440, 5.0), (350, 316, 4.8)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
+def illustrate_royal_pumpernickel_bread(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    draw_sheriff_star(layer, 228, 556, r=16.5, crown_s=0.29)
+    draw_rye_stalk(layer, (574, 560), (520, 366), bend=(-12, -4), scale=1.0, kernels=9)
+    draw_rye_stalk(layer, (600, 566), (560, 338), bend=(4, -6), scale=1.05, kernels=10)
+    draw_rye_stalk(layer, (616, 560), (612, 364), bend=(14, -2), scale=0.94, kernels=9)
+    # three very dark pumpernickel loaves (counts as 3 breads): two whole + one cut loaf with a slice
+    royal_contact(layer, 330, 512, 72, 14)
+    draw_dark_loaf(layer, 318, 452, 158, 120, angle=-10, seed=seed + 1, super_dark=True, shape="oval")
+    royal_contact(layer, 546, 510, 70, 14)
+    draw_dark_loaf(layer, 544, 456, 156, 110, angle=8, seed=seed + 2, super_dark=True, shape="rect")
+    royal_contact(layer, 478, 568, 96, 16)
+    draw_dark_loaf(layer, 476, 510, 208, 120, angle=4, seed=seed + 3, super_dark=True, shape="rect")
+    royal_contact(layer, 352, 572, 56, 11)
+    draw_pumpernickel_slice(layer, 348, 520, 122, 104, angle=-9, seed=seed + 5)
+    draw_crown(layer, 476, 438, s=0.66, tilt=5.0)
+    for gx, gy, ga, gl in ((282, 570, 16, 5.6), (298, 562, -22, 5.0), (556, 574, 24, 5.8), (582, 566, -14, 5.2), (440, 574, 8, 5.0), (600, 572, 28, 5.0)):
+        _loose_grain(layer, gx, gy, ga, gl, warm=False)
+    for sx, sy, sr in ((254, 332, 5.8), (606, 344, 5.6), (640, 444, 4.8), (306, 392, 4.6), (352, 316, 4.6)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
+# --- Royal rooster + small hen ---------------------------------------------
+def draw_royal_bird(card, cx, cy, s=1.0, royal=True):
+    """Original storybook rooster/hen drawn from local coordinates and scaled.
+    Royal rooster: crimson-gold body, gold hackles, long teal/emerald/gold tail plumes, gold crown.
+    Small hen: warm golden-brown, cream hackles, shorter tail.
+    """
+    def tp(x, y):
+        return (cx + x * s, cy + y * s)
+
+    def T(pts):
+        return [(cx + x * s, cy + y * s) for x, y in pts]
+
+    ow = max(2.2, 5.6 * s)
+    if royal:
+        body_stops = [(0, (252, 142, 94)), (0.26, (226, 96, 60)), (0.56, (180, 56, 42)), (0.8, (122, 28, 26)), (1, (74, 12, 14))]
+        wing_stops = [(0, (228, 114, 72)), (0.4, (176, 68, 44)), (0.78, (114, 32, 26)), (1, (70, 14, 16))]
+        head_stops = [(0, (255, 172, 112)), (0.4, (238, 118, 72)), (0.76, (188, 70, 46)), (1, (122, 32, 26))]
+        body_hi, body_sh = (255, 226, 168), (48, 8, 10)
+        scallop_hi, scallop_sh = (255, 230, 178), (64, 14, 12)
+        hackle_light, hackle_dark = (255, 240, 178), (224, 170, 84)
+        hackle2_light, hackle2_dark = (248, 220, 146), (198, 138, 62)
+        comb_stops = [(0, (255, 124, 94)), (0.35, (238, 78, 60)), (0.72, (186, 40, 42)), (1, (114, 18, 24))]
+        wattle_stops = [(0, (252, 112, 84)), (0.4, (226, 64, 52)), (1, (130, 18, 26))]
+        leg_stops = [(0, (255, 216, 110)), (0.5, (240, 174, 60)), (1, (170, 104, 28))]
+        plumes = [
+            ((88, -34), (212, -176), (24, -16), 40, "teal"),
+            ((92, -22), (228, -116), (30, -8), 44, "teal"),
+            ((94, -8), (228, -64), (30, 0), 42, "gold"),
+            ((92, 6), (214, -14), (26, 8), 38, "emerald"),
+            ((86, 20), (188, 34), (20, 8), 34, "gold"),
+            ((78, 32), (150, 62), (14, 8), 28, "teal"),
+        ]
+    else:
+        body_stops = [(0, (252, 200, 132)), (0.28, (228, 162, 90)), (0.6, (184, 112, 56)), (0.84, (126, 66, 30)), (1, (80, 36, 16))]
+        wing_stops = [(0, (236, 174, 104)), (0.42, (188, 120, 62)), (0.8, (126, 68, 32)), (1, (76, 36, 16))]
+        head_stops = [(0, (255, 216, 152)), (0.42, (236, 180, 112)), (0.78, (186, 122, 62)), (1, (120, 64, 28))]
+        body_hi, body_sh = (255, 242, 206), (48, 24, 8)
+        scallop_hi, scallop_sh = (255, 244, 214), (70, 34, 12)
+        hackle_light, hackle_dark = (255, 242, 202), (216, 176, 112)
+        hackle2_light, hackle2_dark = (246, 222, 162), (192, 140, 72)
+        comb_stops = [(0, (252, 122, 90)), (0.35, (232, 76, 58)), (0.72, (178, 40, 38)), (1, (110, 20, 24))]
+        wattle_stops = [(0, (250, 112, 82)), (0.4, (224, 62, 50)), (1, (128, 18, 26))]
+        leg_stops = [(0, (255, 212, 106)), (0.5, (238, 170, 58)), (1, (168, 102, 28))]
+        plumes = [
+            ((86, -26), (166, -84), (18, -10), 34, "teal"),
+            ((90, -12), (176, -42), (22, -4), 36, "emerald"),
+            ((90, 2), (168, -6), (20, 4), 32, "gold"),
+            ((84, 16), (146, 24), (14, 6), 28, "teal"),
+            ((76, 28), (122, 46), (10, 6), 24, "emerald"),
+        ]
+    tone_map = {
+        "teal": ((116, 210, 190), (28, 128, 132), (8, 52, 64)),
+        "emerald": ((156, 212, 146), (54, 132, 90), (16, 58, 40)),
+        "gold": ((255, 234, 154), (226, 170, 76), (116, 64, 20)),
+    }
+
+    # ---- tail plumes (behind everything) ----
+    for base, tip, bend, width, tone in plumes:
+        tt = tone_map[tone]
+        draw_tail_feather(card, tp(*base), tp(*tip), (bend[0] * s, bend[1] * s), width * s, cl=tt[0], cm=tt[1], cd=tt[2])
+
+    # ---- neck (behind body) ----
+    neck_poly, _ = ribbon_poly([(-62, -30), (-94, -56), (-126, -82), (-152, -104)], [112, 94, 74, 58], steps=10)
+    neck_poly = T(neck_poly)
+    nm = poly_mask(neck_poly)
+    paint(card, nm, linear(body_stops, tp(-160, -130), tp(-30, 10)))
+    paint(card, nm, radial([(0, (*body_hi, 165)), (0.5, (*body_hi, 52)), (1, (*body_hi, 0))], tp(-132, -84)[0], tp(-132, -84)[1], 56 * s, 56 * s))
+    stroke_poly(card, neck_poly, INK, 5.5 * s)
+
+    # ---- body ----
+    body_local = [(-112, 2), (-114, 44), (-90, 74), (-48, 92), (10, 98), (60, 88), (94, 60), (108, 22), (98, -20), (66, -44), (12, -52), (-40, -46), (-82, -30)]
+    body_pts = catmull_rom(T(body_local), True, 12)
+    bm = poly_mask(body_pts)
+    paint(card, bm, linear(body_stops, tp(-86, -54), tp(96, 96)))
+    paint(card, bm, radial([(0, (*body_hi, 182)), (0.45, (*body_hi, 66)), (1, (*body_hi, 0))], tp(-58, -24)[0], tp(-58, -24)[1], 128 * s, 110 * s))
+    paint(card, bm, radial([(0, (*body_sh, 172)), (0.5, (*body_sh, 80)), (1, (*body_sh, 0))], tp(72, 70)[0], tp(72, 70)[1], 128 * s, 104 * s))
+    # feather scallops
+    for row, (yy, x0, x1) in enumerate(((-28, -98, 76), (8, -104, 86), (42, -102, 84), (74, -94, 76), (100, -80, 62))):
+        n = 5
+        for k in range(n):
+            xx = x0 + (x1 - x0) * k / (n - 1) + (12 if row % 2 else 0)
+            arc = T(arc_pts(xx, yy, 15, 11, 12, 168))
+            paint(card, ImageChops.multiply(line_mask(arc, 2.7 * s), bm), (*scallop_hi, 95), blur=0.7)
+            arc2 = T(arc_pts(xx, yy + 3.0, 15, 11, 12, 168))
+            paint(card, ImageChops.multiply(line_mask(arc2, 2.7 * s), bm), (*scallop_sh, 88), blur=0.7)
+    stroke_poly(card, body_pts, INK, 5.8 * s)
+
+    # ---- wing ----
+    wing_local = [(-38, -36), (10, -34), (66, -16), (110, 16), (114, 48), (80, 68), (32, 64), (-16, 44), (-44, 10), (-52, -18)]
+    wing_pts = catmull_rom(T(wing_local), True, 12)
+    wm = poly_mask(wing_pts)
+    paint(card, wm, linear(wing_stops, tp(-48, -36), tp(100, 66)))
+    paint(card, wm, radial([(0, (*body_hi, 150)), (0.44, (*body_hi, 54)), (1, (*body_hi, 0))], tp(-20, -8)[0], tp(-20, -8)[1], 82 * s, 64 * s))
+    for row, (yy, x0, x1) in enumerate(((-12, -32, 98), (16, -36, 102), (44, -34, 94))):
+        n = 5
+        for k in range(n):
+            xx = x0 + (x1 - x0) * k / (n - 1) + (10 if row % 2 else 0)
+            arc = T(arc_pts(xx, yy, 13, 10, 15, 165))
+            paint(card, ImageChops.multiply(line_mask(arc, 2.9 * s), wm), (*scallop_hi, 108), blur=0.7)
+            arc2 = T(arc_pts(xx, yy + 3.0, 13, 10, 15, 165))
+            paint(card, ImageChops.multiply(line_mask(arc2, 2.9 * s), wm), (*scallop_sh, 100), blur=0.7)
+    stroke_poly(card, wing_pts, INK, 5.2 * s)
+
+    # ---- hackle feathers around the neck ----
+    hackles = [
+        ((-168, -78), 54, 23, 104, hackle2_light, hackle2_dark),
+        ((-158, -92), 62, 25, 62, hackle_light, hackle_dark),
+        ((-146, -96), 60, 24, 48, hackle_light, hackle_dark),
+        ((-136, -84), 58, 24, 70, hackle_light, hackle_dark),
+        ((-150, -72), 56, 24, 82, hackle_light, hackle_dark),
+        ((-128, -68), 54, 23, 88, hackle_light, hackle_dark),
+        ((-110, -56), 50, 22, 96, hackle_light, hackle_dark),
+        ((-144, -58), 46, 20, 108, hackle2_light, hackle2_dark),
+        ((-122, -44), 48, 21, 100, hackle2_light, hackle2_dark),
+    ]
+    for (bx, by), ln, wd, ang, cl, cd in hackles:
+        p = tp(bx, by)
+        draw_leaf(card, p[0], p[1], ln * s, wd * s, ang, c_light=cl, c_dark=cd, outline=(88, 52, 24), ow=max(1.8, 2.8 * s), vein=False)
+
+    # ---- head ----
+    hx, hy = -158, -112
+    head_pts = T(ellipse_poly(hx, hy, 41, 39))
+    hm = poly_mask(head_pts)
+    paint(card, hm, linear(head_stops, tp(hx - 38, hy - 38), tp(hx + 38, hy + 38)))
+    paint(card, hm, radial([(0, (*body_hi, 185)), (0.46, (*body_hi, 60)), (1, (*body_hi, 0))], tp(hx - 16, hy - 16)[0], tp(hx - 16, hy - 16)[1], 42 * s, 38 * s))
+    paint(card, hm, radial([(0, (*body_sh, 135)), (0.6, (*body_sh, 50)), (1, (*body_sh, 0))], tp(hx + 26, hy + 26)[0], tp(hx + 26, hy + 26)[1], 46 * s, 42 * s))
+    stroke_poly(card, head_pts, INK, 5.8 * s)
+
+    # ---- comb ----
+    comb_local = [(-186, -138), (-192, -158), (-182, -176), (-169, -170), (-165, -192), (-150, -188), (-142, -204), (-127, -193), (-116, -198), (-112, -176), (-122, -156), (-132, -142), (-156, -134)]
+    comb_pts = catmull_rom(T(comb_local), True, 10)
+    cm = poly_mask(comb_pts)
+    paint(card, cm, linear(comb_stops, tp(-190, -204), tp(-116, -136)))
+    paint(card, cm, radial([(0, (255, 204, 162, 170)), (0.5, (255, 166, 126, 46)), (1, (255, 156, 116, 0))], tp(-164, -178)[0], tp(-164, -178)[1], 38 * s, 28 * s))
+    stroke_poly(card, comb_pts, INK, 4.8 * s)
+
+    # ---- beak ----
+    upper = catmull_rom(T([(-184, -122), (-210, -119), (-232, -112), (-245, -106), (-230, -103), (-206, -105), (-184, -107)]), True, 8)
+    paint(card, poly_mask(upper), linear([(0, (255, 212, 104)), (0.5, (244, 176, 60)), (1, (176, 106, 28))], tp(-245, -112), tp(-184, -100)))
+    stroke_poly(card, upper, INK, 4.0 * s)
+    lower = catmull_rom(T([(-184, -105), (-206, -101), (-226, -98), (-214, -91), (-192, -91), (-180, -97)]), True, 8)
+    paint(card, poly_mask(lower), linear([(0, (234, 166, 62)), (1, (146, 86, 24))], tp(-230, -102), tp(-180, -92)))
+    stroke_poly(card, lower, INK, 3.6 * s)
+    paint(card, ellipse_mask(*tp(-205, -114), 2.1 * s, 1.7 * s), (84, 46, 16, 235))
+
+    # ---- wattle ----
+    wattle = catmull_rom(T([(-186, -96), (-195, -86), (-198, -68), (-190, -57), (-179, -65), (-176, -84), (-179, -96)]), True, 8)
+    wm2 = poly_mask(wattle)
+    paint(card, wm2, linear(wattle_stops, tp(-198, -96), tp(-176, -58)))
+    paint(card, ImageChops.multiply(ellipse_mask(*tp(-191, -76), 5 * s, 8 * s, angle=14), wm2), (255, 198, 158, 130), blur=1.8 * s)
+    stroke_poly(card, wattle, INK, 4.0 * s)
+
+    # ---- eye ----
+    ex_, ey_ = tp(-174, -121)
+    paint(card, ellipse_mask(ex_, ey_, 12.0 * s, 12.0 * s), (172, 104, 44, 255))
+    paint(card, ellipse_mask(ex_, ey_, 10.6 * s, 10.6 * s), (78, 40, 18, 255))
+    paint(card, ellipse_mask(ex_, ey_, 8.8 * s, 8.8 * s), (24, 14, 10, 255))
+    paint(card, ellipse_mask(ex_ - 3.0 * s, ey_ - 3.2 * s, 3.4 * s, 3.0 * s), (255, 248, 228, 250))
+    paint(card, ellipse_mask(ex_ + 2.6 * s, ey_ + 2.8 * s, 1.5 * s, 1.3 * s), (255, 224, 170, 170))
+    brow = catmull_rom(T([(-188, -134), (-176, -140), (-162, -138)]), False, 8)
+    paint(card, line_mask(brow, 4.2 * s), INK)
+    paint(card, line_mask([(x, y - 1.0 * s) for x, y in brow], 2.0 * s), (244, 204, 138, 235))
+
+    # ---- legs, spurs, feet ----
+    for (lx, ly, fx, fy, spread) in ((-28, 92, -40, 126, 1), (14, 96, 24, 128, -1)):
+        leg = catmull_rom([(lx, ly), ((lx + fx) / 2 + 2, (ly + fy) / 2), (fx, fy)], False, 8)
+        leg = T(leg)
+        paint(card, line_mask(leg, 13.0 * s), INK)
+        paint(card, line_mask(leg, 8.0 * s), linear(leg_stops, leg[0], leg[-1]))
+        paint(card, line_mask([(x - 1.6 * s, y) for x, y in leg], 2.6 * s), (255, 232, 150, 190))
+        for t in (0.35, 0.62):
+            kx = lx + (fx - lx) * t
+            ky = ly + (fy - ly) * t
+            kp = T([(kx - 5, ky), (kx + 5, ky + 2)])
+            paint(card, line_mask(kp, 1.8 * s), (150, 88, 24, 170))
+        if royal:
+            # rooster spur pointing back/up from the heel
+            spur = T([(fx + 2, fy - 2), (fx + 12, fy - 8), (fx + 21, fy - 16)])
+            paint(card, line_mask(spur, 8.0 * s), INK)
+            paint(card, line_mask(spur, 4.6 * s), linear([(0, (255, 236, 158)), (1, (176, 110, 36))], spur[0], spur[-1]))
+            paint(card, line_mask(T([(fx + 6, fy - 5), (fx + 18, fy - 13)]), 1.8 * s), (255, 250, 214, 190))
+        toes = [
+            [(fx, fy), (fx - 22 * spread + 4, fy + 8), (fx - 36 * spread + 8, fy + 11)],
+            [(fx, fy), (fx - 4, fy + 9), (fx - 6, fy + 17)],
+            [(fx, fy), (fx + 20 * spread - 4, fy + 8), (fx + 34 * spread - 8, fy + 11)],
+            [(fx, fy), (fx + 11 * spread, fy - 2), (fx + 22 * spread, fy - 2)],
+        ]
+        for toe in toes:
+            tc = catmull_rom(T(toe), False, 8)
+            paint(card, line_mask(tc, 10.0 * s), INK)
+            paint(card, line_mask(tc, 5.6 * s), linear(leg_stops, tc[0], tc[-1]))
+            paint(card, line_mask([(x, y - 1.2 * s) for x, y in tc[:-2]], 1.8 * s), (255, 234, 156, 180))
+            en = tc[-1]
+            paint(card, ellipse_mask(en[0], en[1] + 1.0 * s, 2.4 * s, 2.4 * s), (52, 34, 18, 255))
+
+    # ---- royal crown perched on the rooster's head ----
+    if royal:
+        cxp, cyp = tp(-150, -150)
+        # little shadow on the head
+        paint(card, ellipse_mask(cxp + 3 * s, cyp + 12 * s, 30 * s, 10 * s), (40, 12, 8, 110), blur=3.0 * s)
+        draw_crown(card, cxp, cyp, s=0.76, tilt=-11.0, shadow=True)
+
+
+def illustrate_royal_rooster(layer, good, seed):
+    backdrop_royal(layer, seed)
+    draw_royal_cushion(layer)
+    draw_sheriff_star(layer, 594, 556, r=17.0, crown_s=0.30)
+    # small hen (second chicken, counts as 2 chickens)
+    royal_contact(layer, 272, 570, 62, 14)
+    draw_royal_bird(layer, 258, 500, s=0.52, royal=False)
+    # grand crowned royal rooster
+    royal_contact(layer, 448, 570, 104, 18)
+    draw_royal_bird(layer, 456, 440, s=0.92, royal=True)
+    for sx, sy, sr in ((268, 300, 6.6), (606, 300, 6.2), (654, 404, 5.4), (240, 392, 5.0), (588, 470, 5.0), (330, 236, 5.2)):
+        draw_sparkle(layer, sx, sy, sr)
+
+
 ILLUSTRATORS = {
     "apple": illustrate_apple,
     "cheese": illustrate_cheese,
@@ -2467,6 +3728,13 @@ ILLUSTRATORS = {
     "mead": illustrate_mead,
     "silk": illustrate_silk,
     "crossbow": illustrate_crossbow,
+    "green_apple": illustrate_royal_green_apple,
+    "golden_apple": illustrate_royal_golden_apple,
+    "gouda_cheese": illustrate_royal_gouda_cheese,
+    "bleu_cheese": illustrate_royal_bleu_cheese,
+    "rye_bread": illustrate_royal_rye_bread,
+    "pumpernickel_bread": illustrate_royal_pumpernickel_bread,
+    "royal_rooster": illustrate_royal_rooster,
 }
 
 
@@ -2482,7 +3750,17 @@ GOODS = {
     "mead": dict(zh="蜜酒", en="MEAD", value=7, penalty=4, kind="contraband", flavor="蜂蜜酿成，醉倒守夜人"),
     "silk": dict(zh="丝绸", en="SILK", value=8, penalty=4, kind="contraband", flavor="东方织锦，寸缕寸金"),
     "crossbow": dict(zh="强弩", en="CROSSBOW", value=9, penalty=4, kind="contraband", flavor="私铸军械，绝非寻常商货"),
+    # ---- Royal Goods (皇家货物) — all contraband; each counts as N legal goods ----
+    "green_apple": dict(zh="青苹果", en="GREEN APPLE", value=4, penalty=3, kind="royal", royal=True, counts=2, equiv_zh="苹果", counts_en="COUNTS AS 2 APPLES", flavor="御苑青果，清甜亦违禁"),
+    "golden_apple": dict(zh="金苹果", en="GOLDEN APPLE", value=6, penalty=4, kind="royal", royal=True, counts=3, equiv_zh="苹果", counts_en="COUNTS AS 3 APPLES", flavor="金果盈枝，王室珍馐"),
+    "gouda_cheese": dict(zh="古达奶酪", en="GOUDA CHEESE", value=6, penalty=4, kind="royal", royal=True, counts=2, equiv_zh="奶酪", counts_en="COUNTS AS 2 CHEESES", flavor="红蜡封香，王家窖藏"),
+    "bleu_cheese": dict(zh="蓝纹奶酪", en="BLEU CHEESE", value=9, penalty=5, kind="royal", royal=True, counts=3, equiv_zh="奶酪", counts_en="COUNTS AS 3 CHEESES", flavor="蓝纹如玺，浓郁矜贵"),
+    "rye_bread": dict(zh="黑麦面包", en="RYE BREAD", value=6, penalty=4, kind="royal", royal=True, counts=2, equiv_zh="面包", counts_en="COUNTS AS 2 BREADS", flavor="黑麦沉香，御厨特供"),
+    "pumpernickel_bread": dict(zh="裸麦面包", en="PUMPERNICKEL BREAD", value=9, penalty=5, kind="royal", royal=True, counts=3, equiv_zh="面包", counts_en="COUNTS AS 3 BREADS", flavor="裸麦醇厚，皇家专享"),
+    "royal_rooster": dict(zh="皇家公鸡", en="ROYAL ROOSTER", value=8, penalty=4, kind="royal", royal=True, counts=2, equiv_zh="鸡肉", counts_en="COUNTS AS 2 CHICKENS", flavor="金冠昂首，御苑司晨"),
 }
+
+ROYAL_KEYS = [k for k, v in GOODS.items() if v.get("royal")]
 
 
 # ---------------------------------------------------------------------------
@@ -2619,8 +3897,11 @@ def draw_arch_frame_and_illustration(card, good, seed: int):
     paint(card, ImageChops.subtract(m4, poly_mask(arch_path(103.2, 198.2, 696.8, 648.8, 354.6))), (20, 11, 7, 235))
     # frame highlights
     paint(card, ImageChops.subtract(poly_mask(arch_path(87.0, 181.0, 713.0, 665.0, 365.4)), poly_mask(arch_path(88.4, 182.4, 711.6, 663.6, 364.6))), (255, 246, 200, 130))
-    # keystone rosette at the apex
-    draw_arch_keystone(card, 400, 188.5, pal)
+    # keystone rosette at the apex (royal cards use a gold crown instead)
+    if good.get("royal"):
+        draw_arch_royal_keystone(card, 400, 193.0, pal)
+    else:
+        draw_arch_keystone(card, 400, 188.5, pal)
     # shoulder studs
     for sx in (93.0, 707.0):
         draw_stud(card, sx, 362.0, 6.4, gem=pal["gem"])
@@ -2645,6 +3926,8 @@ def draw_arch_keystone(card, cx, cy, pal):
 def render_card(key: str) -> Image.Image:
     good = dict(GOODS[key])
     good["key"] = key
+    if good.get("royal"):
+        return render_royal_card(good)
     seed = sum(ord(ch) * (i + 7) for i, ch in enumerate(key)) + 101
     use_canvas(800, 1120, 2)
     card = Image.new("RGBA", (PW, PH), (0, 0, 0, 0))
@@ -3158,25 +4441,44 @@ def render_table_bg() -> Image.Image:
 # ---------------------------------------------------------------------------
 def write_previews():
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    keys = list(GOODS)
-    bg = Image.new("RGB", (8 * 136 + 24, 168 + 48), (34, 24, 17))
-    for i, k in enumerate(keys):
-        p = CARD_DIR / f"{k}.png"
-        if not p.exists():
-            continue
-        im = Image.open(p).convert("RGBA")
-        sm = im.resize((120, 168), Image.LANCZOS)
-        bg.paste(sm, (20 + i * 136, 20), sm)
-    bg.save(PREVIEW_DIR / "readability_120x168.png")
-    sheet = Image.new("RGB", (4 * 408 + 16, 2 * 568 + 16), (34, 24, 17))
-    for i, k in enumerate(keys):
-        p = CARD_DIR / f"{k}.png"
-        if not p.exists():
-            continue
-        im = Image.open(p).convert("RGBA")
-        sheet.paste(im, (16 + (i % 4) * 408, 16 + (i // 4) * 568), im)
-    sheet.save(PREVIEW_DIR / "cards_contact.png")
+    regular = [k for k in GOODS if not GOODS[k].get("royal")]
+    royal = [k for k in GOODS if GOODS[k].get("royal")]
+    everything = regular + royal
+
+    def thumb_sheet(keys, name):
+        if not keys:
+            return
+        cols = len(keys)
+        bg = Image.new("RGB", (cols * 136 + 24, 168 + 48), (34, 24, 17))
+        for i, k in enumerate(keys):
+            p = CARD_DIR / f"{k}.png"
+            if not p.exists():
+                continue
+            im = Image.open(p).convert("RGBA")
+            sm = im.resize((120, 168), Image.LANCZOS)
+            bg.paste(sm, (20 + i * 136, 20), sm)
+        bg.save(PREVIEW_DIR / name)
+
+    def contact_sheet(keys, name, cols=4):
+        if not keys:
+            return
+        rows = (len(keys) + cols - 1) // cols
+        sheet = Image.new("RGB", (cols * 408 + 16, rows * 568 + 16), (34, 24, 17))
+        for i, k in enumerate(keys):
+            p = CARD_DIR / f"{k}.png"
+            if not p.exists():
+                continue
+            im = Image.open(p).convert("RGBA")
+            sheet.paste(im, (16 + (i % cols) * 408, 16 + (i // cols) * 568), im)
+        sheet.save(PREVIEW_DIR / name)
+
+    contact_sheet(everything, "cards_contact.png")
+    thumb_sheet(everything, "readability_120x168.png")
+    contact_sheet(royal, "royal_contact.png")
+    thumb_sheet(royal, "royal_readability_120x168.png")
     print(f"[preview] {PREVIEW_DIR / 'readability_120x168.png'}")
+    if royal:
+        print(f"[preview] {PREVIEW_DIR / 'royal_contact.png'} and royal_readability_120x168.png")
 
 
 # ---------------------------------------------------------------------------
@@ -3184,12 +4486,13 @@ def write_previews():
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", default="all", help="comma separated: all, cards, back, table, icon, or card keys (apple, cheese, ...)")
+    ap.add_argument("--only", default="all", help="comma separated: all, cards, royal, back, table, icon, or card keys (apple, green_apple, ...)")
     ap.add_argument("--preview", action="store_true", help="write preview contact sheets to tools/art/_preview")
     ap.add_argument("--list", action="store_true", help="list available targets")
     args = ap.parse_args()
     if args.list:
-        print("cards:", ", ".join(GOODS))
+        print("cards:", ", ".join(k for k in GOODS if not GOODS[k].get("royal")))
+        print("royal:", ", ".join(ROYAL_KEYS))
         print("others: back, table, icon")
         return
     only = [s.strip().lower() for s in args.only.split(",") if s.strip()]
@@ -3198,7 +4501,7 @@ def main():
     t0 = time.time()
     everything = "all" in only
     for key in GOODS:
-        if not (everything or "cards" in only or key in only):
+        if not (everything or "cards" in only or ("royal" in only and GOODS[key].get("royal")) or key in only):
             continue
         img = render_card(key)
         out = CARD_DIR / f"{key}.png"

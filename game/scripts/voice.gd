@@ -186,7 +186,7 @@ func _setup_audio() -> void:
 	if _capture_rate <= 0:
 		_capture_rate = 44100
 	for index in range(Net.lobby_players.size()):
-		if index == Net.my_index:
+		if index == Net.my_index or Net.is_bot_player(index):
 			continue
 		_create_playback_player(index)
 

@@ -35,7 +35,7 @@ static func _goods(counts: Variant, empty_text: String = "无") -> String:
 static func _goods_from_types(types: Variant) -> String:
 	if not (types is Array) or types.is_empty():
 		return _c("无", Kit.MUTED)
-	var counts := [0, 0, 0, 0, 0, 0, 0, 0]
+	var counts := Kit.empty_counts()
 	for entry in types:
 		var card_type := int(entry)
 		if card_type >= 0 and card_type < counts.size():
@@ -61,7 +61,21 @@ static func format_event(event: Dictionary, names: Array) -> String:
 	match kind:
 		"game_start":
 			var total_rounds := int(event.get("total_rounds", 0))
-			return _c("游戏开始。", Kit.GOLD) + " 共 %d 轮，起始关长 %s。" % [total_rounds, _name(names, int(event.get("sheriff", -1)))]
+			var start_text := _c("游戏开始。", Kit.GOLD) + " 共 %d 轮，起始关长 %s。" % [total_rounds, _name(names, int(event.get("sheriff", -1)))]
+			var start_options: Variant = event.get("options", {})
+			if start_options is Dictionary:
+				var tags: Array = []
+				if bool(start_options.get("use_royal_goods", false)):
+					tags.append("皇家货物")
+				if int(start_options.get("hand_size", 6)) == 7:
+					tags.append("七张手牌")
+				if int(start_options.get("remove_random", 0)) > 0:
+					tags.append("随机移除 %d 张" % int(start_options.get("remove_random", 0)))
+				if not tags.is_empty():
+					start_text += " 可选规则：" + "、".join(tags) + "。"
+			return start_text
+		"random_remove":
+			return _c("开局随机移除了 %d 张牌（不公开）。" % int(event.get("count", 0)), Kit.MUTED)
 		"round_start":
 			return _c("第 %d 轮" % int(event.get("round", 0)), Kit.GOLD) + " · 关长 %s。" % _name(names, int(event.get("sheriff", -1)))
 		"market_draw":

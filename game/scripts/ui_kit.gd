@@ -1,12 +1,26 @@
 extends RefCounted
 ## Shared visual language and small Control-building helpers for all screens.
 
-const CARD_IDS := ["apple", "cheese", "bread", "chicken", "pepper", "mead", "silk", "crossbow"]
-const CARD_NAMES_CN := ["苹果", "奶酪", "面包", "鸡肉", "胡椒", "蜜酒", "丝绸", "强弩"]
-const CARD_NAMES_EN := ["Apple", "Cheese", "Bread", "Chicken", "Pepper", "Mead", "Silk", "Crossbow"]
-const CARD_VALUES := [2, 3, 3, 4, 6, 7, 8, 9]
-const CARD_PENALTIES := [2, 2, 2, 2, 4, 4, 4, 4]
-const CARD_LEGAL := [true, true, true, true, false, false, false, false]
+const CARD_IDS := [
+	"apple", "cheese", "bread", "chicken", "pepper", "mead", "silk", "crossbow",
+	"green_apple", "golden_apple", "gouda_cheese", "bleu_cheese",
+	"rye_bread", "pumpernickel_bread", "royal_rooster",
+]
+const CARD_NAMES_CN := [
+	"苹果", "奶酪", "面包", "鸡肉", "胡椒", "蜜酒", "丝绸", "强弩",
+	"青苹果", "金苹果", "古达奶酪", "蓝纹奶酪", "黑麦面包", "裸麦面包", "皇家公鸡",
+]
+const CARD_NAMES_EN := [
+	"Apple", "Cheese", "Bread", "Chicken", "Pepper", "Mead", "Silk", "Crossbow",
+	"Green Apples", "Golden Apples", "Gouda Cheese", "Bleu Cheese",
+	"Rye Bread", "Pumpernickel Bread", "Royal Rooster",
+]
+const CARD_VALUES := [2, 3, 3, 4, 6, 7, 8, 9, 4, 6, 6, 9, 6, 9, 8]
+const CARD_PENALTIES := [2, 2, 2, 2, 4, 4, 4, 4, 3, 4, 4, 5, 4, 5, 4]
+const CARD_LEGAL := [true, true, true, true, false, false, false, false, false, false, false, false, false, false, false]
+const CARD_ROYAL := [false, false, false, false, false, false, false, false, true, true, true, true, true, true, true]
+const CARD_ROYAL_TYPE := [-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 1, 1, 2, 2, 3]
+const CARD_ROYAL_COUNT := [0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 3, 2, 3, 2]
 
 const BG_COLOR := Color("#120d08")
 const WOOD := Color("#20160e")
@@ -340,6 +354,13 @@ static func card_counts_text(counts: Array, include_zero: bool = false) -> Strin
 	if parts.is_empty():
 		return "无"
 	return "、".join(parts)
+
+
+static func empty_counts() -> Array:
+	var result: Array = []
+	result.resize(CARD_IDS.size())
+	result.fill(0)
+	return result
 
 
 static func legal_counts_text(legal: Array) -> String:

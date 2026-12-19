@@ -34,7 +34,7 @@ func _show(viewer: int) -> void:
 func _pass_market(player: int) -> void:
 	print("market ", core.call("apply_action", player, JSON.stringify({
 		"type": "market",
-		"set_aside": [0, 0, 0, 0, 0, 0, 0, 0],
+		"set_aside": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"take_pile_0": 0,
 		"take_pile_1": 0,
 		"discard_pile": 0,
@@ -44,7 +44,7 @@ func _pass_market(player: int) -> void:
 func _load_one(player: int) -> void:
 	var view := _view_for(player)
 	var hand: Array = view.get("players", [])[player].get("hand", [])
-	var cards := [0, 0, 0, 0, 0, 0, 0, 0]
+	var cards := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 	for type in range(hand.size()):
 		if int(hand[type]) > 0:
 			cards[type] = 1
@@ -86,8 +86,8 @@ func _run() -> void:
 	print("offer=", core.call("apply_action", 1, JSON.stringify({
 		"type": "offer",
 		"gold": 2,
-		"stand_goods": [0, 0, 0, 0, 0, 0, 0, 0],
-		"bag_goods": [1, 0, 0, 0, 0, 0, 0, 0],
+		"stand_goods": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+		"bag_goods": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 	})))
 	await _show(0)
 	await _show(1)

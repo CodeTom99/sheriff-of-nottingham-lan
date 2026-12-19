@@ -13,6 +13,15 @@ var _copy_button: Button
 var _status_label: Label
 var _started := false
 var _primary_address := ""
+var _royal_check: CheckBox
+var _hand7_check: CheckBox
+var _remove10_check: CheckBox
+var _timeout_option: OptionButton
+var _bot_difficulty_option: OptionButton
+var _add_bot_button: Button
+var _settings_hint_label: Label
+var _bot_hint_label: Label
+const TIMEOUT_VALUES := [0, 30, 60, 90, 120]
 
 
 func _ready() -> void:
@@ -31,9 +40,25 @@ func _ready() -> void:
 
 
 func _build() -> void:
+	# Keep the full lobby usable with five seats (and multiple LAN addresses):
+	# the panel centers itself when it fits and becomes scrollable otherwise.
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	add_child(scroll)
+	var outer_margin := MarginContainer.new()
+	outer_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer_margin.add_theme_constant_override("margin_left", 16)
+	outer_margin.add_theme_constant_override("margin_right", 16)
+	outer_margin.add_theme_constant_override("margin_top", 16)
+	outer_margin.add_theme_constant_override("margin_bottom", 16)
+	scroll.add_child(outer_margin)
 	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer_margin.add_child(center)
 	var panel := Kit.make_panel(Kit.flat_style(Color(0.075, 0.055, 0.036, 0.94), Color("#6b5135"), 2, 16, 32, 26))
 	panel.custom_minimum_size = Vector2(860, 0)
 	center.add_child(panel)
@@ -61,6 +86,64 @@ func _build() -> void:
 	_player_list.add_theme_constant_override("separation", 8)
 	_player_list.custom_minimum_size = Vector2(0, 210)
 	root.add_child(_player_list)
+
+	# Host-selectable game options (clients see the current values disabled).
+	root.add_child(Kit.make_hsep())
+	var settings_row := HBoxContainer.new()
+	settings_row.add_theme_constant_override("separation", 14)
+	root.add_child(settings_row)
+	var settings_title := Kit.make_label("规则选项", 18, Kit.GOLD_BRIGHT)
+	settings_title.custom_minimum_size = Vector2(92, 0)
+	settings_row.add_child(settings_title)
+	_royal_check = CheckBox.new()
+	_royal_check.text = "皇家货物"
+	_royal_check.focus_mode = Control.FOCUS_NONE
+	_royal_check.tooltip_text = "加入 7 种 12 张皇家货物（违禁品）；终局按卡面折算成对应合法货物争夺国王/王后。"
+	settings_row.add_child(_royal_check)
+	_royal_check.toggled.connect(_on_royal_toggled)
+	_hand7_check = CheckBox.new()
+	_hand7_check.text = "七张手牌"
+	_hand7_check.focus_mode = Control.FOCUS_NONE
+	_hand7_check.tooltip_text = "起手与补牌上限从 6 张增加到 7 张；市场阶段仍最多弃 5 张。"
+	settings_row.add_child(_hand7_check)
+	_hand7_check.toggled.connect(_on_hand7_toggled)
+	_remove10_check = CheckBox.new()
+	_remove10_check.text = "随机移除 10 张"
+	_remove10_check.focus_mode = Control.FOCUS_NONE
+	_remove10_check.tooltip_text = "开局洗牌后随机拿走 10 张牌且不公开，没人知道完整牌库。"
+	settings_row.add_child(_remove10_check)
+	_remove10_check.toggled.connect(_on_remove10_toggled)
+	var timeout_label := Kit.make_label("行动限时", 16, Kit.MUTED)
+	settings_row.add_child(timeout_label)
+	_timeout_option = OptionButton.new()
+	_timeout_option.focus_mode = Control.FOCUS_NONE
+	for label in ["关闭", "30 秒", "60 秒", "90 秒", "120 秒"]:
+		_timeout_option.add_item(label)
+	_timeout_option.custom_minimum_size = Vector2(110, 0)
+	settings_row.add_child(_timeout_option)
+	_timeout_option.item_selected.connect(_on_timeout_selected)
+	_settings_hint_label = Kit.make_label("", 14, Kit.MUTED, true)
+	root.add_child(_settings_hint_label)
+
+	var bot_row := HBoxContainer.new()
+	bot_row.add_theme_constant_override("separation", 10)
+	root.add_child(bot_row)
+	var bot_title := Kit.make_label("电脑玩家", 18, Kit.GOLD_BRIGHT)
+	bot_title.custom_minimum_size = Vector2(92, 0)
+	bot_row.add_child(bot_title)
+	_bot_difficulty_option = OptionButton.new()
+	_bot_difficulty_option.focus_mode = Control.FOCUS_NONE
+	for label in Net.BOT_DIFFICULTY_NAMES:
+		_bot_difficulty_option.add_item(label)
+	_bot_difficulty_option.selected = 1
+	bot_row.add_child(_bot_difficulty_option)
+	_add_bot_button = Kit.make_button("添加电脑玩家", "normal")
+	_add_bot_button.custom_minimum_size = Vector2(190, 38)
+	bot_row.add_child(_add_bot_button)
+	_add_bot_button.pressed.connect(_on_add_bot_pressed)
+	_bot_hint_label = Kit.make_label("", 14, Kit.MUTED, true)
+	_bot_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bot_row.add_child(_bot_hint_label)
 
 	_address_label = RichTextLabel.new()
 	_address_label.bbcode_enabled = true
@@ -99,15 +182,20 @@ func _refresh() -> void:
 	Kit.clear_children(_player_list)
 	var players: Array = Net.lobby_players
 	var count := players.size()
-	_count_label.text = "玩家  %d / 5" % count
+	var bot_count := 0
+	for entry in players:
+		if bool(entry.get("is_bot", false)):
+			bot_count += 1
+	_count_label.text = "玩家  %d / 5" % count + ("（含 %d 个电脑）" % bot_count if bot_count > 0 else "")
 	for index in range(count):
 		_player_list.add_child(_make_player_row(index, players[index]))
 	var host_mode: bool = Net.is_host
 	_start_button.visible = host_mode
 	_copy_button.visible = host_mode
 	_start_button.disabled = count < Net.MIN_PLAYERS or count > Net.MAX_PLAYERS
+	_sync_options_controls()
 	if host_mode:
-		_hint_label.text = "至少需要 3 名玩家。人齐后点击“开始游戏”。" if count < Net.MIN_PLAYERS else "人数已满足，可以开始游戏。"
+		_hint_label.text = "至少需要 3 名玩家（可以包含电脑）。人齐后点击“开始游戏”。" if count < Net.MIN_PLAYERS else "人数已满足，可以开始游戏。"
 		var addresses: Array = Net.local_ipv4_addresses()
 		_primary_address = ""
 		if not addresses.is_empty():
@@ -127,8 +215,89 @@ func _refresh() -> void:
 		_address_label.text = "[color=#d7aa55]已连接到[/color] [color=#f2e6ce]%s:%d[/color]" % [Net.host_ip, Net.port]
 
 
+func _sync_options_controls() -> void:
+	if _royal_check == null:
+		return
+	var options: Dictionary = Net.game_options
+	_royal_check.set_pressed_no_signal(bool(options.get("use_royal_goods", false)))
+	_hand7_check.set_pressed_no_signal(int(options.get("hand_size", 6)) == 7)
+	_remove10_check.set_pressed_no_signal(int(options.get("remove_random", 0)) == 10)
+	var timeout := int(options.get("turn_timeout", 0))
+	var timeout_index := TIMEOUT_VALUES.find(timeout)
+	if timeout_index < 0:
+		timeout_index = 0
+	_timeout_option.select(timeout_index)
+	var host_mode := Net.is_host
+	for control in [_royal_check, _hand7_check, _remove10_check, _timeout_option]:
+		control.disabled = not host_mode
+	_add_bot_button.visible = host_mode
+	_add_bot_button.disabled = Net.lobby_players.size() >= Net.MAX_PLAYERS
+	_bot_difficulty_option.disabled = not host_mode
+	var enabled: Array = []
+	if bool(options.get("use_royal_goods", false)):
+		enabled.append("皇家货物")
+	if int(options.get("hand_size", 6)) == 7:
+		enabled.append("七张手牌")
+	if int(options.get("remove_random", 0)) == 10:
+		enabled.append("随机移除 10 张")
+	if timeout > 0:
+		enabled.append("行动限时 %d 秒" % timeout)
+	var active_text := "、".join(enabled) if not enabled.is_empty() else "基础版规则"
+	_settings_hint_label.text = "本局：%s。%s" % [active_text, ("仅房主可修改。" if not host_mode else "可自由组合；开局后不可更改。")]
+	if host_mode:
+		_bot_hint_label.text = "电脑玩家由房主本地运行，使用各自视角决策（不会偷看牌）。" if Net.lobby_players.size() < Net.MAX_PLAYERS else "人数已满，无法再添加。"
+	else:
+		_bot_hint_label.text = "电脑玩家由房主添加。"
+
+
+func _set_option(key: String, value: Variant) -> void:
+	var error := Net.set_game_option(key, value)
+	if not error.is_empty():
+		_show_status(error, true)
+	else:
+		_show_status("", false)
+
+
+func _show_status(message: String, is_error: bool) -> void:
+	_status_label.text = message
+	_status_label.add_theme_color_override("font_color", Kit.RED if is_error else Kit.MUTED)
+
+
+func _on_royal_toggled(pressed: bool) -> void:
+	_set_option("use_royal_goods", pressed)
+
+
+func _on_hand7_toggled(pressed: bool) -> void:
+	_set_option("hand_size", 7 if pressed else 6)
+
+
+func _on_remove10_toggled(pressed: bool) -> void:
+	_set_option("remove_random", 10 if pressed else 0)
+
+
+func _on_timeout_selected(index: int) -> void:
+	if index >= 0 and index < TIMEOUT_VALUES.size():
+		_set_option("turn_timeout", TIMEOUT_VALUES[index])
+
+
+func _on_add_bot_pressed() -> void:
+	var difficulty := _bot_difficulty_option.selected
+	var error := Net.add_bot(difficulty)
+	if not error.is_empty():
+		_show_status(error, true)
+	else:
+		_show_status("", false)
+
+
+func _on_remove_bot(index: int) -> void:
+	var error := Net.remove_bot(index)
+	if not error.is_empty():
+		_show_status(error, true)
+
+
 func _make_player_row(index: int, entry: Dictionary) -> PanelContainer:
-	var is_host := int(entry.get("peer_id", 0)) == 1
+	var is_room_host := index == 0
+	var is_bot := bool(entry.get("is_bot", false))
 	var is_you := index == Net.my_index
 	var style := Kit.flat_style(
 		Color(0.15, 0.105, 0.07, 0.9) if not is_you else Color(0.2, 0.14, 0.08, 0.95),
@@ -143,13 +312,24 @@ func _make_player_row(index: int, entry: Dictionary) -> PanelContainer:
 	var name_label := Kit.make_label(str(entry.get("name", "玩家")), 22, Kit.TEXT)
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(name_label)
-	if is_host:
+	if is_room_host:
 		var host_tag := Kit.make_label("房主", 15, Kit.GOLD_BRIGHT)
 		line.add_child(host_tag)
+	if is_bot:
+		var difficulty := clampi(int(entry.get("bot_difficulty", 1)), 0, 2)
+		line.add_child(Kit.make_label("电脑", 15, Kit.BLUE))
+		line.add_child(Kit.make_label(Net.BOT_DIFFICULTY_NAMES[difficulty], 14, Kit.MUTED))
 	if is_you:
 		var you_tag := Kit.make_label("你", 15, Kit.BLUE)
 		line.add_child(you_tag)
-	line.add_child(Kit.make_label("已连接", 14, Kit.GREEN))
+	if is_bot:
+		if Net.is_host:
+			var remove_button := Kit.make_button("移除", "ghost")
+			remove_button.custom_minimum_size = Vector2(70, 30)
+			remove_button.pressed.connect(_on_remove_bot.bind(index))
+			line.add_child(remove_button)
+	else:
+		line.add_child(Kit.make_label("已连接", 14, Kit.GREEN))
 	return row
 
 
@@ -157,7 +337,7 @@ func _on_copy_pressed() -> void:
 	if _primary_address.is_empty():
 		return
 	DisplayServer.clipboard_set(_primary_address)
-	_status_label.text = "已复制房间地址：" + _primary_address
+	_show_status("已复制房间地址：" + _primary_address, false)
 	_status_label.add_theme_color_override("font_color", Kit.GREEN)
 
 
@@ -166,13 +346,11 @@ func _on_start_pressed() -> void:
 		return
 	var error := Net.start_game()
 	if not error.is_empty():
-		_status_label.text = error
-		_status_label.add_theme_color_override("font_color", Kit.RED)
+		_show_status(error, true)
 		return
 	_started = true
 	_start_button.disabled = true
-	_status_label.text = "正在进入牌桌…"
-	_status_label.add_theme_color_override("font_color", Kit.MUTED)
+	_show_status("正在进入牌桌…", false)
 
 
 func _on_game_started() -> void:

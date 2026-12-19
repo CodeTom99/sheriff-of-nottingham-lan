@@ -2,6 +2,7 @@ extends Control
 ## Title screen: create a LAN room or join one by IP.
 
 const Kit = preload("res://scripts/ui_kit.gd")
+const RulesReference = preload("res://scripts/rules_reference.gd")
 
 var _name_edit: LineEdit
 var _port_spin: SpinBox
@@ -191,10 +192,18 @@ func _build() -> void:
 	var footer_note := Kit.make_label("私人同人 · 不使用任何官方美术素材", 14, Kit.MUTED)
 	footer_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(footer_note)
+	var rules_button := Kit.make_button("玩法速查", "ghost")
+	footer.add_child(rules_button)
+	rules_button.pressed.connect(_on_rules_pressed)
 	_quit_button = Kit.make_button("退出游戏", "ghost")
 	footer.add_child(_quit_button)
 	_quit_button.pressed.connect(_on_quit_pressed)
-	_name_edit.call_deferred("grab_focus")
+	call_deferred("_focus_name_edit")
+
+
+func _focus_name_edit() -> void:
+	if is_inside_tree() and _name_edit != null and is_instance_valid(_name_edit):
+		_name_edit.grab_focus()
 
 
 func _make_bullet(text: String) -> Label:
@@ -257,6 +266,12 @@ func _on_fps_selected(index: int) -> void:
 
 func _on_fullscreen_toggled(pressed: bool) -> void:
 	DisplayOptions.set_fullscreen(pressed)
+
+
+func _on_rules_pressed() -> void:
+	if has_node("RulesOverlay"):
+		return
+	RulesReference.show_overlay(self, {})
 
 
 func _on_host_pressed() -> void:

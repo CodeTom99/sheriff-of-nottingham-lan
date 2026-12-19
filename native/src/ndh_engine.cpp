@@ -9,14 +9,21 @@
 namespace ndh {
 
 const std::array<CardDef, kTypeCount> kCardDefs = {{
-	{"apple", true, 2, 2, 48, 48, 20, 10},
-	{"cheese", true, 3, 2, 36, 36, 15, 10},
-	{"bread", true, 3, 2, 0, 36, 15, 10},
-	{"chicken", true, 4, 2, 24, 24, 10, 5},
-	{"pepper", false, 6, 4, 18, 22, 0, 0},
-	{"mead", false, 7, 4, 16, 21, 0, 0},
-	{"silk", false, 8, 4, 9, 12, 0, 0},
-	{"crossbow", false, 9, 4, 5, 5, 0, 0},
+	{"apple", true, 2, 2, 48, 48, 20, 10, false, -1, 0},
+	{"cheese", true, 3, 2, 36, 36, 15, 10, false, -1, 0},
+	{"bread", true, 3, 2, 0, 36, 15, 10, false, -1, 0},
+	{"chicken", true, 4, 2, 24, 24, 10, 5, false, -1, 0},
+	{"pepper", false, 6, 4, 18, 22, 0, 0, false, -1, 0},
+	{"mead", false, 7, 4, 16, 21, 0, 0, false, -1, 0},
+	{"silk", false, 8, 4, 9, 12, 0, 0, false, -1, 0},
+	{"crossbow", false, 9, 4, 5, 5, 0, 0, false, -1, 0},
+	{"green_apple", false, 4, 3, 2, 2, 0, 0, true, APPLE, 2},
+	{"golden_apple", false, 6, 4, 1, 2, 0, 0, true, APPLE, 3},
+	{"gouda_cheese", false, 6, 4, 2, 2, 0, 0, true, CHEESE, 2},
+	{"bleu_cheese", false, 9, 5, 0, 1, 0, 0, true, CHEESE, 3},
+	{"rye_bread", false, 6, 4, 0, 2, 0, 0, true, BREAD, 2},
+	{"pumpernickel_bread", false, 9, 5, 0, 1, 0, 0, true, BREAD, 3},
+	{"royal_rooster", false, 8, 4, 1, 2, 0, 0, true, CHICKEN, 2},
 }};
 
 namespace {
@@ -122,7 +129,7 @@ bool Engine::parse_counts(const json &value, Counts &out, std::string &error, bo
 		return false;
 	}
 	if (!value.is_array() || value.size() != kTypeCount) {
-		error = "counts must be an array of eight integers";
+		error = "counts must be an array of " + std::to_string(kTypeCount) + " integers";
 		return false;
 	}
 	for (int i = 0; i < kTypeCount; ++i) {
@@ -161,6 +168,8 @@ void Engine::reset_all() {
 	phase_ = Phase::Market;
 	started_ = false;
 	use_royal_goods_ = false;
+	hand_size_ = 6;
+	remove_random_ = 0;
 	draw_pile_.clear();
 	discard_piles_[0].clear();
 	discard_piles_[1].clear();
@@ -184,12 +193,21 @@ void Engine::build_deck() {
 	draw_pile_.clear();
 	for (int type = 0; type < kTypeCount; ++type) {
 		const CardDef &def = kCardDefs[type];
+		if (def.royal && !use_royal_goods_) {
+			continue;
+		}
 		const int count = (player_count_ == 3) ? def.count_3p : def.count_4p;
 		for (int i = 0; i < count; ++i) {
 			draw_pile_.push_back(type);
 		}
 	}
 	shuffle_draw_pile();
+	if (remove_random_ > 0) {
+		const int remove_count = std::min(remove_random_, static_cast<int>(draw_pile_.size()));
+		for (int i = 0; i < remove_count; ++i) {
+			draw_pile_.pop_back();
+		}
+	}
 }
 
 void Engine::reshuffle_from_discards() {
@@ -222,9 +240,9 @@ int Engine::draw_from_deck() {
 	return card;
 }
 
-void Engine::draw_to_six(int player_id, int *drawn_out) {
+void Engine::draw_to_hand_size(int player_id, int *drawn_out) {
 	int drawn = 0;
-	while (sum_counts(players_[player_id].hand) < 6) {
+	while (sum_counts(players_[player_id].hand) < hand_size_) {
 		const int card = draw_from_deck();
 		if (card < 0) {
 			break;
@@ -251,7 +269,7 @@ bool Engine::pile_has_cards() const {
 
 void Engine::deal_opening() {
 	for (int player = 0; player < player_count_; ++player) {
-		for (int i = 0; i < 6; ++i) {
+		for (int i = 0; i < hand_size_; ++i) {
 			const int card = draw_from_deck();
 			if (card >= 0) {
 				players_[player].hand[card]++;
@@ -305,6 +323,45 @@ json Engine::start_game(const json &config) {
 		if (!config.is_object()) {
 			return fail("config must be an object");
 		}
+
+		// Optional rules. All values are validated before any game state is created.
+		bool use_royal = false;
+		int hand_size = 6;
+		int remove_random = 0;
+		if (config.contains("use_royal_goods")) {
+			const json &value = config.at("use_royal_goods");
+			if (!value.is_boolean()) {
+				return fail("use_royal_goods must be a boolean");
+			}
+			use_royal = value.get<bool>();
+		}
+		if (config.contains("hand_size")) {
+			const json &value = config.at("hand_size");
+			if (!value.is_number_integer()) {
+				return fail("hand_size must be an integer (6 or 7)");
+			}
+			hand_size = value.get<int>();
+			if (hand_size != 6 && hand_size != 7) {
+				return fail("hand_size must be 6 or 7");
+			}
+		}
+		if (config.contains("remove_random")) {
+			const json &value = config.at("remove_random");
+			if (value.is_boolean()) {
+				remove_random = value.get<bool>() ? 10 : 0;
+			} else if (value.is_number_integer()) {
+				remove_random = value.get<int>();
+			} else {
+				return fail("remove_random must be 0 or 10 (or a boolean)");
+			}
+			if (remove_random != 0 && remove_random != 10) {
+				return fail("remove_random must be 0 or 10");
+			}
+		}
+		use_royal_goods_ = use_royal;
+		hand_size_ = hand_size;
+		remove_random_ = remove_random;
+
 		if (!config.contains("players") || !config.at("players").is_array()) {
 			return fail("players array is required");
 		}
@@ -325,11 +382,6 @@ json Engine::start_game(const json &config) {
 			players_[i].name = name;
 			players_[i].gold = 50;
 		}
-
-		if (config.contains("use_royal_goods") && config.at("use_royal_goods").is_boolean() && config.at("use_royal_goods").get<bool>()) {
-			return fail("Royal Goods are not supported yet");
-		}
-		use_royal_goods_ = false;
 
 		if (config.contains("seed") && config.at("seed").is_number_integer()) {
 			seed_ = config.at("seed").get<uint64_t>();
@@ -361,12 +413,21 @@ json Engine::start_game(const json &config) {
 		build_market_queue();
 		started_ = true;
 
+		const json options = json{
+				{"use_royal_goods", use_royal_goods_},
+				{"hand_size", hand_size_},
+				{"remove_random", remove_random_},
+		};
 		append_event(json{
 				{"event", "game_start"},
 				{"players", player_list},
 				{"total_rounds", total_rounds_},
 				{"sheriff", sheriff_},
+				{"options", options},
 		});
+		if (remove_random_ > 0) {
+			append_event(json{{"event", "random_remove"}, {"count", remove_random_}});
+		}
 		append_event(json{{"event", "round_start"}, {"round", round_}, {"sheriff", sheriff_}});
 
 		return ok();
@@ -442,7 +503,9 @@ json Engine::compute_scores() const {
 	for (int type = APPLE; type <= CHICKEN; ++type) {
 		std::array<int, kMaxPlayers> counts{};
 		for (int player = 0; player < player_count_; ++player) {
-			counts[player] = players_[player].stand[type];
+			// King/Queen races count physical legal cards plus the converted
+			// value of Royal Goods that count as this legal type.
+			counts[player] = effective_legal_count(player, type);
 		}
 		int highest = 0;
 		for (int player = 0; player < player_count_; ++player) {
@@ -603,7 +666,7 @@ void Engine::finish_round(int sheriff_player) {
 	json draws = json::array();
 	for (int player = 0; player < player_count_; ++player) {
 		int drawn = 0;
-		draw_to_six(player, &drawn);
+		draw_to_hand_size(player, &drawn);
 		draws.push_back(drawn);
 	}
 	append_event(json{{"event", "round_draw"}, {"draws", draws}});
@@ -617,6 +680,17 @@ void Engine::finish_round(int sheriff_player) {
 
 int Engine::total_stand_goods(int player) const {
 	return sum_counts(players_[player].stand);
+}
+
+int Engine::effective_legal_count(int player, int legal_type) const {
+	int total = players_[player].stand[legal_type];
+	for (int type = 0; type < kTypeCount; ++type) {
+		const CardDef &def = kCardDefs[type];
+		if (def.count_as_type == legal_type && def.count_as_count > 0) {
+			total += players_[player].stand[type] * def.count_as_count;
+		}
+	}
+	return total;
 }
 
 int Engine::goods_value(int player) const {
@@ -637,8 +711,10 @@ int Engine::legal_card_count(int player) const {
 
 int Engine::contraband_card_count(int player) const {
 	int count = 0;
-	for (int type = PEPPER; type <= CROSSBOW; ++type) {
-		count += players_[player].stand[type];
+	for (int type = 0; type < kTypeCount; ++type) {
+		if (!is_legal_type(type)) {
+			count += players_[player].stand[type];
+		}
 	}
 	return count;
 }
@@ -1394,7 +1470,13 @@ json Engine::player_view(int id, int viewer_id) const {
 	view["stand_revealed"] = (id == viewer_id) || (phase_ == Phase::GameOver);
 	if (id == viewer_id || phase_ == Phase::GameOver) {
 		view["stand"] = card_counts_json(state.stand);
-		view["contraband"] = json::array({state.stand[PEPPER], state.stand[MEAD], state.stand[SILK], state.stand[CROSSBOW]});
+		Counts contraband{};
+		for (int type = 0; type < kTypeCount; ++type) {
+			if (!is_legal_type(type)) {
+				contraband[type] = state.stand[type];
+			}
+		}
+		view["contraband"] = card_counts_json(contraband);
 	} else {
 		view["stand"] = nullptr;
 		view["contraband"] = nullptr;
@@ -1433,6 +1515,11 @@ json Engine::get_view(int viewer_id) const {
 	view["total_rounds"] = total_rounds_;
 	view["player_count"] = player_count_;
 	view["sheriff"] = sheriff_;
+	view["options"] = json{
+			{"use_royal_goods", use_royal_goods_},
+			{"hand_size", hand_size_},
+			{"remove_random", remove_random_},
+	};
 	view["you"] = viewer_id;
 	view["deck_count"] = draw_pile_.size();
 	view["discard_piles"] = json::array({pile_json(discard_piles_[0]), pile_json(discard_piles_[1])});
@@ -1486,6 +1573,9 @@ json Engine::get_catalog() {
 				{"count_4p", def.count_4p},
 				{"king_bonus", def.king_bonus},
 				{"queen_bonus", def.queen_bonus},
+				{"royal", def.royal},
+				{"count_as_type", def.count_as_type},
+				{"count_as_count", def.count_as_count},
 		});
 	}
 	return json{{"ok", true}, {"types", types}};

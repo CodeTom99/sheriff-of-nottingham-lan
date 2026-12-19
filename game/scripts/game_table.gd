@@ -4,6 +4,8 @@ extends Control
 
 const Kit = preload("res://scripts/ui_kit.gd")
 const LogFormatter = preload("res://scripts/log_formatter.gd")
+const RulesReference = preload("res://scripts/rules_reference.gd")
+const TIPS_SEEN_PATH := "user://tips_seen_v1"
 
 const PHASE_NAMES := {
 	"market": "市场阶段",
@@ -32,10 +34,14 @@ var _notice_text := ""
 var _notice_until_ms := 0
 var _notice_is_error := true
 var _offer_dialog_requested := false
+var _rules_overlay: Control
 
 var _round_label: Label
 var _phase_label: Label
 var _sheriff_label: Label
+var _options_label: Label
+var _timer_label: Label
+var _pause_button: Button
 var _local_label: Label
 var _players_row: HBoxContainer
 var _market_row: HBoxContainer
@@ -56,6 +62,11 @@ var _overlay: Control
 var _modal_kind := ""
 var _modal_signature := ""
 var _modal_error_label: Label
+var _reconnect_overlay: Control
+var _reconnect_label: Label
+var _timer_remaining_ms := 0
+var _timer_anchor_ms := 0
+var _timer_timeout_seconds := 0
 
 # Market controls.
 var _market_left_spin: SpinBox
@@ -87,13 +98,17 @@ func _ready() -> void:
 	_setup_voice_ui()
 	Net.view_updated.connect(_on_view_updated)
 	Net.action_error.connect(_on_action_error)
+	Net.reconnect_state_changed.connect(_on_reconnect_state_changed)
 	Voice.voice_state_changed.connect(_update_voice_ui)
 	Voice.start_voice()
 	_update_voice_ui()
 	_view = Net.local_view.duplicate(true)
 	if not _view.is_empty():
 		_my_index = int(_view.get("you", Net.my_index))
+		_update_timer_from_view(_view)
 		_render_all()
+	_update_reconnect_overlay(Net.is_reconnecting(), Net.get_reconnect_message())
+	call_deferred("_maybe_show_first_rules")
 
 
 func _exit_tree() -> void:
@@ -102,7 +117,26 @@ func _exit_tree() -> void:
 		Voice.stop_voice()
 
 
+func _process(_delta: float) -> void:
+	if _timer_label == null or not is_instance_valid(_timer_label) or _view.is_empty():
+		return
+	if _timer_timeout_seconds <= 0:
+		_timer_label.visible = false
+		return
+	_timer_label.visible = true
+	if bool(_net_meta().get("paused", false)) or Net.is_reconnecting():
+		_timer_label.text = "限时 %ds（暂停）" % int(ceil(_timer_remaining_ms / 1000.0))
+		_timer_label.add_theme_color_override("font_color", Kit.MUTED)
+		return
+	var elapsed := Time.get_ticks_msec() - _timer_anchor_ms
+	var remaining: int = maxi(0, _timer_remaining_ms - elapsed)
+	_timer_label.text = "限时 %ds" % int(ceil(remaining / 1000.0))
+	_timer_label.add_theme_color_override("font_color", Kit.RED if remaining <= 10000 else Kit.GOLD_BRIGHT)
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if Net.is_reconnecting():
+		return
 	if event.is_action_pressed("voice_ptt"):
 		Voice.set_ptt(true)
 		get_viewport().set_input_as_handled()
@@ -140,11 +174,25 @@ func _build_ui() -> void:
 	top_row.add_child(_phase_label)
 	_sheriff_label = Kit.make_label("", 17, Kit.TEXT)
 	top_row.add_child(_sheriff_label)
+	_options_label = Kit.make_label("", 14, Kit.GOLD_DIM)
+	top_row.add_child(_options_label)
 	var top_spacer := Control.new()
 	top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(top_spacer)
 	_local_label = Kit.make_label("", 17, Kit.TEXT)
 	top_row.add_child(_local_label)
+	_timer_label = Kit.make_label("", 17, Kit.GOLD_BRIGHT)
+	_timer_label.visible = false
+	top_row.add_child(_timer_label)
+	_pause_button = Kit.make_button("暂停游戏", "ghost")
+	_pause_button.custom_minimum_size = Vector2(110, 32)
+	_pause_button.visible = false
+	top_row.add_child(_pause_button)
+	_pause_button.pressed.connect(_on_pause_pressed)
+	var rules_button := Kit.make_button("规则", "ghost")
+	rules_button.custom_minimum_size = Vector2(72, 32)
+	top_row.add_child(rules_button)
+	rules_button.pressed.connect(_open_rules)
 	var leave_button := Kit.make_button("离开牌桌", "ghost")
 	leave_button.custom_minimum_size = Vector2(118, 32)
 	top_row.add_child(leave_button)
@@ -233,6 +281,74 @@ func _build_ui() -> void:
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.visible = false
 
+	# Client reconnection overlay (above the normal modals).
+	_reconnect_overlay = Control.new()
+	_reconnect_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_reconnect_overlay.z_index = 90
+	_reconnect_overlay.visible = false
+	add_child(_reconnect_overlay)
+	_reconnect_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var reconnect_dim := ColorRect.new()
+	reconnect_dim.color = Color(0.025, 0.017, 0.011, 0.88)
+	reconnect_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_reconnect_overlay.add_child(reconnect_dim)
+	var reconnect_center := CenterContainer.new()
+	reconnect_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_reconnect_overlay.add_child(reconnect_center)
+	var reconnect_panel := Kit.make_panel(Kit.flat_style(Color(0.105, 0.075, 0.05, 0.98), Color("#9d7e48"), 2, 14, 30, 24))
+	reconnect_panel.custom_minimum_size = Vector2(620, 0)
+	reconnect_center.add_child(reconnect_panel)
+	var reconnect_box := VBoxContainer.new()
+	reconnect_box.add_theme_constant_override("separation", 12)
+	reconnect_panel.add_child(reconnect_box)
+	reconnect_box.add_child(Kit.make_title("连接断开", 34))
+	_reconnect_label = Kit.make_label("连接断开，正在尝试重连…", 19, Kit.TEXT, true)
+	reconnect_box.add_child(_reconnect_label)
+	reconnect_box.add_child(Kit.make_label("你的座位和当前牌局会为你保留一段时间。重连成功后会回到原来的牌桌。", 15, Kit.MUTED, true))
+	var reconnect_buttons := HBoxContainer.new()
+	reconnect_buttons.alignment = BoxContainer.ALIGNMENT_END
+	reconnect_box.add_child(reconnect_buttons)
+	var reconnect_cancel := Kit.make_button("返回主菜单", "ghost")
+	reconnect_cancel.pressed.connect(_cancel_reconnect)
+	reconnect_buttons.add_child(reconnect_cancel)
+
+
+func _open_rules() -> void:
+	if _rules_overlay != null and is_instance_valid(_rules_overlay):
+		return
+	var options: Dictionary = _view.get("options", {})
+	var net_meta: Dictionary = _view.get("net", {})
+	if net_meta.has("timeout_seconds"):
+		options["turn_timeout"] = int(net_meta.get("timeout_seconds", 0))
+	_rules_overlay = RulesReference.show_overlay(self, options, Callable(self, "_on_rules_closed"))
+
+
+func _on_rules_closed() -> void:
+	_rules_overlay = null
+	_mark_tips_seen()
+
+
+func _mark_tips_seen() -> void:
+	if FileAccess.file_exists(TIPS_SEEN_PATH):
+		return
+	var file := FileAccess.open(TIPS_SEEN_PATH, FileAccess.WRITE)
+	if file != null:
+		file.store_string("1")
+		file.close()
+
+
+func _maybe_show_first_rules() -> void:
+	if OS.get_cmdline_args().has("--script"):
+		return
+	if FileAccess.file_exists(TIPS_SEEN_PATH):
+		return
+	if _view.is_empty():
+		# Usually the first view arrived during the scene switch; if not, wait
+		# so the optional-rule summary reflects the actual match.
+		call_deferred("_maybe_show_first_rules")
+		return
+	_open_rules()
+
 
 func _setup_voice_ui() -> void:
 	Kit.clear_children(_voice_slot)
@@ -313,6 +429,64 @@ func _phase() -> String:
 	return str(_view.get("phase", ""))
 
 
+func _net_meta() -> Dictionary:
+	var meta = _view.get("net", {})
+	return meta if meta is Dictionary else {}
+
+
+func _options() -> Dictionary:
+	var options = _view.get("options", {})
+	return options if options is Dictionary else {}
+
+
+func _active_type_count() -> int:
+	return 15 if bool(_options().get("use_royal_goods", false)) else 8
+
+
+func _hand_limit() -> int:
+	return int(_options().get("hand_size", 6))
+
+
+func _update_timer_from_view(view: Dictionary) -> void:
+	var meta: Variant = view.get("net")
+	if not (meta is Dictionary):
+		_timer_timeout_seconds = 0
+		_timer_remaining_ms = 0
+		_timer_anchor_ms = Time.get_ticks_msec()
+		return
+	_timer_timeout_seconds = int(meta.get("timeout_seconds", 0))
+	_timer_remaining_ms = max(0, int(meta.get("remaining_ms", 0)))
+	_timer_anchor_ms = Time.get_ticks_msec()
+
+
+func _on_reconnect_state_changed(reconnecting: bool, message: String) -> void:
+	_update_reconnect_overlay(reconnecting, message)
+
+
+func _update_reconnect_overlay(reconnecting: bool, message: String) -> void:
+	if _reconnect_overlay == null or not is_instance_valid(_reconnect_overlay):
+		return
+	_reconnect_overlay.visible = reconnecting
+	if reconnecting and _reconnect_label != null:
+		_reconnect_label.text = message if not message.is_empty() else "连接断开，正在尝试重连…"
+	if not reconnecting:
+		if has_node("/root/Voice"):
+			Voice.release_ptt()
+
+
+func _cancel_reconnect() -> void:
+	Net.leave_session()
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+
+func _on_pause_pressed() -> void:
+	if not Net.is_host:
+		return
+	var error := Net.set_host_paused(not Net.is_manual_pause_active())
+	if not error.is_empty():
+		_set_action_notice(error, true)
+
+
 func _player_name(index: int) -> String:
 	var players: Array = _view.get("players", [])
 	if index >= 0 and index < players.size():
@@ -332,6 +506,7 @@ func _on_view_updated(view: Dictionary) -> void:
 		return
 	_view = view
 	_my_index = int(view.get("you", _my_index))
+	_update_timer_from_view(view)
 	_render_all()
 
 
@@ -369,8 +544,21 @@ func _render_top_bar() -> void:
 	_phase_label.text = PHASE_NAMES.get(_phase(), _phase())
 	var sheriff := int(_view.get("sheriff", -1))
 	_sheriff_label.text = "关长：" + _player_name(sheriff)
+	var option_parts: Array = []
+	if bool(_options().get("use_royal_goods", false)):
+		option_parts.append("皇家货物")
+	if int(_options().get("hand_size", 6)) == 7:
+		option_parts.append("七张手牌")
+	if int(_options().get("remove_random", 0)) > 0:
+		option_parts.append("随机移除 10 张")
+	_options_label.text = "可选：" + " · ".join(option_parts)
+	_options_label.visible = not option_parts.is_empty()
 	var me := _local_player()
 	_local_label.text = "你：%s   金币 %d" % [str(me.get("name", "玩家")), int(me.get("gold", 0))]
+	if _pause_button != null:
+		_pause_button.visible = Net.is_host and _phase() != "game_over"
+		_pause_button.text = "继续游戏" if Net.is_manual_pause_active() else "暂停游戏"
+		_pause_button.disabled = bool(_net_meta().get("paused", false)) and not Net.is_manual_pause_active()
 
 
 func _player_is_active(player_index: int, phase: String) -> bool:
@@ -574,6 +762,8 @@ func _prepare_hand() -> void:
 func _can_select_hand() -> bool:
 	if _view.is_empty():
 		return false
+	if bool(_net_meta().get("paused", false)) or Net.is_reconnecting():
+		return false
 	var me := _local_player()
 	var phase := _phase()
 	if phase == "market":
@@ -584,7 +774,7 @@ func _can_select_hand() -> bool:
 
 
 func _selected_counts() -> Array:
-	var counts := [0, 0, 0, 0, 0, 0, 0, 0]
+	var counts := Kit.empty_counts()
 	for index in _selected_hand_indices:
 		if int(index) >= 0 and int(index) < _hand_types.size():
 			counts[int(_hand_types[int(index)])] += 1
@@ -621,7 +811,7 @@ func _render_hand() -> void:
 		_hand_row.add_child(Kit.make_label("没有手牌", 16, Kit.MUTED))
 		return
 	if selectable:
-		_hand_header.text = "你的手牌 · 点击选择（已选 %d / 5）" % chosen
+		_hand_header.text = "你的手牌（上限 %d）· 点击选择（已选 %d / 5）" % [_hand_limit(), chosen]
 	else:
 		_hand_header.text = "你的手牌"
 	for index in range(_hand_types.size()):
@@ -671,6 +861,17 @@ func _render_action_panel() -> void:
 	_declare_option = null
 	_inspect_pile_option = null
 	var phase := _phase()
+	if bool(_net_meta().get("paused", false)):
+		_action_box.add_child(Kit.make_title("游戏已暂停", 26, Kit.GOLD_BRIGHT))
+		var pause_reason := str(_net_meta().get("pause_reason", ""))
+		if pause_reason.is_empty():
+			pause_reason = "等待房主继续游戏"
+		_action_box.add_child(Kit.make_label(pause_reason, 19, Kit.TEXT, true))
+		if Net.is_host:
+			_action_box.add_child(Kit.make_label("点击顶部“继续游戏”恢复；也可以离开牌桌。连接断开的玩家回来前，游戏会保持暂停。", 15, Kit.MUTED, true))
+		else:
+			_action_box.add_child(Kit.make_label("等待房主继续游戏…", 15, Kit.MUTED, true))
+		return
 	if Time.get_ticks_msec() < _notice_until_ms and not _notice_text.is_empty():
 		_action_box.add_child(Kit.make_label(_notice_text, 15, Kit.RED if _notice_is_error else Kit.GOLD_BRIGHT, true))
 	_action_box.add_child(Kit.make_title(PHASE_NAMES.get(phase, phase), 26, Kit.GOLD_BRIGHT))
@@ -694,7 +895,7 @@ func _submit_market(skip: bool) -> void:
 	if skip:
 		_send_action({
 			"type": "market",
-			"set_aside": [0, 0, 0, 0, 0, 0, 0, 0],
+			"set_aside": Kit.empty_counts(),
 			"take_pile_0": 0,
 			"take_pile_1": 0,
 			"discard_pile": 0,
@@ -899,8 +1100,8 @@ func _withdraw_offer() -> void:
 	_send_action({
 		"type": "offer",
 		"gold": 0,
-		"stand_goods": [0, 0, 0, 0, 0, 0, 0, 0],
-		"bag_goods": [0, 0, 0, 0, 0, 0, 0, 0],
+		"stand_goods": Kit.empty_counts(),
+		"bag_goods": Kit.empty_counts(),
 	})
 
 
@@ -1024,7 +1225,7 @@ func _build_round_end_panel() -> void:
 		button.custom_minimum_size = Vector2(220, 44)
 		_action_box.add_child(button)
 		button.pressed.connect(func() -> void: _send_action({"type": "end_round"}))
-		_action_box.add_child(Kit.make_label("结束后所有玩家补牌到 6 张，关长标记传给左手边的玩家。", 14, Kit.MUTED, true))
+		_action_box.add_child(Kit.make_label("结束后所有玩家补牌到 %d 张，关长标记传给左手边的玩家。" % _hand_limit(), 14, Kit.MUTED, true))
 	else:
 		_action_box.add_child(Kit.make_label("等待关长 %s 结束本轮…" % _player_name(sheriff), 18, Kit.TEXT, true))
 
@@ -1035,6 +1236,11 @@ func _build_round_end_panel() -> void:
 
 func _update_modals() -> void:
 	if _overlay == null:
+		return
+	if bool(_net_meta().get("paused", false)):
+		_offer_dialog_requested = false
+		if not _modal_kind.is_empty():
+			_close_modal()
 		return
 	var phase := _phase()
 	var inspection: Dictionary = _view.get("inspection", {})
@@ -1303,7 +1509,8 @@ func _open_offer_modal() -> void:
 	var stand: Array = me.get("stand", [])
 	var stand_offer: Variant = current_offer.get("stand_goods", [])
 	var stand_any := false
-	for type in range(8):
+	var active_types := _active_type_count()
+	for type in range(active_types):
 		var held := int(stand[type]) if type < stand.size() else 0
 		if held <= 0:
 			continue
@@ -1323,7 +1530,7 @@ func _open_offer_modal() -> void:
 	outer.add_child(bag_grid)
 	var bag_offer: Variant = current_offer.get("bag_goods", [])
 	var bag_counts: Array = me.get("bag", [])
-	for type in range(8):
+	for type in range(active_types):
 		var held := int(bag_counts[type]) if type < bag_counts.size() else 0
 		var cell := _make_goods_cell(type, held, declared_count, 0, _offer_bag_spins, "，袋中 %d" % held)
 		bag_grid.add_child(cell)
@@ -1378,9 +1585,9 @@ func _submit_offer() -> void:
 	var me := _local_player()
 	var declaration: Variant = me.get("declaration")
 	var declared_count := int(declaration.get("count", 0)) if declaration is Dictionary else 0
-	var stand_counts := [0, 0, 0, 0, 0, 0, 0, 0]
-	var bag_counts := [0, 0, 0, 0, 0, 0, 0, 0]
-	for type in range(8):
+	var stand_counts := Kit.empty_counts()
+	var bag_counts := Kit.empty_counts()
+	for type in range(_active_type_count()):
 		if _offer_stand_spins.has(type):
 			stand_counts[type] = int(_offer_stand_spins[type].value)
 		if _offer_bag_spins.has(type):
@@ -1452,7 +1659,7 @@ func _open_payment_modal() -> void:
 	contra_grid.add_theme_constant_override("h_separation", 8)
 	contra_grid.add_theme_constant_override("v_separation", 6)
 	outer.add_child(contra_grid)
-	for type in range(4, 8):
+	for type in range(4, _active_type_count()):
 		var held := int(stand[type]) if type < stand.size() else 0
 		if held <= 0:
 			continue
@@ -1479,8 +1686,8 @@ func _on_pay_spin_changed(_value: float) -> void:
 
 
 func _pay_goods_from_spins() -> Array:
-	var goods := [0, 0, 0, 0, 0, 0, 0, 0]
-	for type in range(8):
+	var goods := Kit.empty_counts()
+	for type in range(_active_type_count()):
 		if _pay_spins.has(type):
 			goods[type] = int(_pay_spins[type].value)
 	return goods
@@ -1500,13 +1707,13 @@ func _validate_pay_goods(goods: Array) -> String:
 	var contra_total_count := 0
 	var contra_selected_count := 0
 	var contra_selected_value := 0
-	for type in range(8):
+	for type in range(_active_type_count()):
 		var have := int(stand[type]) if type < stand.size() else 0
 		var selected := int(goods[type])
 		if selected > have:
 			return "你不能交出没有的货物。"
 		var value := int(Kit.CARD_VALUES[type])
-		if type < 4:
+		if Kit.CARD_LEGAL[type]:
 			legal_total_count += have
 			legal_selected_count += selected
 			legal_total_value += have * value
@@ -1541,9 +1748,9 @@ func _update_pay_summary() -> void:
 	var legal_total_value := 0
 	var legal_selected_value := 0
 	var contra_selected_value := 0
-	for type in range(8):
+	for type in range(_active_type_count()):
 		var have := int(stand[type]) if type < stand.size() else 0
-		if type < 4:
+		if Kit.CARD_LEGAL[type]:
 			legal_total_value += have * int(Kit.CARD_VALUES[type])
 			legal_selected_value += int(goods[type]) * int(Kit.CARD_VALUES[type])
 		else:
@@ -1567,7 +1774,8 @@ func _auto_select_pay_goods() -> void:
 	var me := _local_player()
 	var stand: Array = me.get("stand", [])
 	var remaining := int(pending.get("remaining", 0))
-	var goods := [0, 0, 0, 0, 0, 0, 0, 0]
+	var goods := Kit.empty_counts()
+	var active_types := _active_type_count()
 	var legal_total_value := 0
 	for type in range(4):
 		legal_total_value += int(stand[type]) * int(Kit.CARD_VALUES[type])
@@ -1585,7 +1793,7 @@ func _auto_select_pay_goods() -> void:
 		for type in range(4):
 			goods[type] = int(stand[type])
 		var need := remaining - legal_total_value
-		for type in range(7, 3, -1):
+		for type in range(active_types - 1, 3, -1):
 			var available := int(stand[type])
 			while available > 0 and need > 0:
 				goods[type] += 1
@@ -1594,9 +1802,9 @@ func _auto_select_pay_goods() -> void:
 			if need <= 0:
 				break
 		if need > 0:
-			for type in range(4, 8):
+			for type in range(4, active_types):
 				goods[type] = int(stand[type])
-	for type in range(8):
+	for type in range(active_types):
 		if _pay_spins.has(type):
 			_pay_spins[type].set_value_no_signal(int(goods[type]))
 	_update_pay_summary()
