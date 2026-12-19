@@ -26,7 +26,7 @@
 - `DisplayOptions`（GDScript autoload）管理画面设置：帧率模式（跟随显示器/60 FPS/无上限）、全屏开关、F11 快捷键和 `user://display_options.cfg` 持久化。
 - 电脑玩家是房主本地的 `BotBrain`（`RefCounted`，无场景树依赖），同样只拿自己的过滤视图决策，再走与真人相同的 `apply_action` 路径；不会读取其他座位的隐藏信息，也不参与语音连接。
 - 断线重连使用秘密座位令牌（每名真人客户端加入时生成 32 位十六进制随机 token 并发给房主，不广播给其他玩家）。房主在 120 秒宽限期内保留座位、暂停对局与计时；同 token 重连后恢复原索引和视图。房主可手动暂停/继续；宽限期满则回大厅并移除该座位。
-- **续局**：客户端 token/房间信息落盘 `user://client_session.json`（主菜单“继续上一局”冷启动回座）；房主把 seed/起始关长/座位/token/选项与按顺序的 `{player, action}` 写入 `user://host_session.json`（每个成功动作后更新），主菜单“恢复上一局”用 `NDHGameCore` 重放动作日志恢复状态（`game/scripts/session_store.gd` 负责读写）。恢复后其他真人进入 `_disconnected_indices` 并暂停，凭 token 重连；单人+电脑直接续局。正常结束/离开/超时清理存档。
+- **续局**：客户端 token/房间信息落盘 `user://client_session.json`（主菜单“继续上一局”冷启动回座）；房主把 seed/起始关长/座位/token/选项与按顺序的 `{player, action}` 写入 `user://host_session.json`（每个成功动作后更新），主菜单“恢复上一局”用 `NDHGameCore` 重放动作日志恢复状态。读写逻辑都在 `net.gd`（`CLIENT_SESSION_PATH`/`HOST_SESSION_PATH`、`_load_*_session`/`_save_*_session`）。恢复后其他真人进入 `_disconnected_indices` 并暂停，凭 token 重连；单人+电脑直接续局。正常结束/离开/超时清理存档。
 - `Sfx`（程序合成音效）、`ProfileStore`（本地战绩/成就）、`TutorialOverlay`（9 页新手教学）、`ProfileOverlay`、`VoiceSettingsOverlay` 为独立 GDScript 模块；`DisplayOptions` 仍负责帧率/全屏。
 
 ## 目录
@@ -42,7 +42,6 @@
 │  │  └─ game_table.tscn
 │  ├─ scripts/
 │  │  ├─ net.gd                   LAN 会话、大厅、视图同步、AI 驱动、续局、房间密码/准备/踢人
-│  │  ├─ session_store.gd         会话/存档读写辅助
 │  │  ├─ bot_brain.gd             AI 决策模块（六档性格/难度、纯视图驱动）
 │  │  ├─ voice.gd                 游戏内语音
 │  │  ├─ voice_settings_overlay.gd 设备/麦克风自检/逐人音量弹层
@@ -195,7 +194,7 @@ pwsh -NoProfile -File tools/run_headless_tests.ps1 -GodotExe 'tools\godot\Godot_
 
 CI 不含窗口截图和真实音频设备测试，它们属于本机运行的手工/窗口测试。
 
-v1.2 新增测试脚本：`test_sfx.gd`、`test_profile_store.gd`、`test_tutorial_overlay.gd`、`test_voice_settings.gd`、`test_main_menu_v12.gd`、`test_net_session_store.gd`、`room_protocol_host/client.gd`、`restore_host_crash/resume.gd`、`restore_client.gd`、`resume_host.gd`、`resume_client_a/b.gd`、`test_screenshots_v12.gd`；窗口截图脚本见 `docs/testing.md`。
+v1.2 新增测试脚本：`test_sfx.gd`、`test_profile_store.gd`、`test_tutorial_overlay.gd`、`test_voice_settings.gd`、`test_main_menu_v12.gd`、`test_resume_ui_v12.gd`、`test_net_session_store.gd`、`test_net_timeout_abort.gd`、`room_protocol_host/client.gd`、`restore_host_crash/resume.gd`、`restore_client.gd`、`resume_host.gd`、`resume_client_a/b.gd`、`resume_ui_client.gd`、`test_screenshots_v12.gd`；窗口截图脚本见 `docs/testing.md`。
 
 ## 资产与替换
 

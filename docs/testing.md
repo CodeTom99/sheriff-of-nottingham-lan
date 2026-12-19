@@ -110,7 +110,7 @@ g++ -std=c++17 -O1 -I 'native\src' 'native\src\ndh_engine.cpp' 'native\tests\rul
 - `tests/test_bot_brain.gd`：**主测试入口**（无参数，headless，exit 0），约 46–50 秒；`BOT_BRAIN_TEST RESULT PASS checks=892 games=78 steps=15417`。覆盖：
   - base 39 局 + Royal/七张/随机移除 10 张 39 局（3/4/5 人 × 六档难度 × 2 种子 + 混编难度），共 78 局、15417 步；
   - 零非法 action、零卡死、全部到终局；11 种 action 全覆盖、5 阶段全覆盖、袋大小 1–5 全覆盖；
-  - 64 项动作形状单测、160 个随机抵债合法性用例、view 不被修改、错误 `you` 视图拒绝、确定性重放 hash 一致；
+  - 动作形状单测、160 个随机抵债合法性用例、view 不被修改、错误 `you` 视图拒绝、确定性重放 hash 一致；
   - 六档行为差异断言：`赌徒` vs `老好人` 的诚实率 .03 vs .83、袋均 4.99 vs 1.74、报价率 .97 vs .09、检查率 .34 vs .06、金币/袋 14.6 vs 0.2；`大师` 有更高的报价精度与历史学习（12 局均值略低于困难，默认 CLI 下高于困难，测试不承诺每批种子都最高分）；
   - 难度越界自动 clamp（−7→0，99→5）；`DIFFICULTY_NAMES = ["简单","普通","困难","大师","赌徒","老好人"]`。
 - `tests/bot_selfplay.gd`：所有座位均由独立 `BotBrain` 通过真实 `NDHGameCore` JSON API 自对弈；每个决定只读取该座位的过滤视图，并断言每一步 `apply_action` 成功、无卡死、到达 `game_over`。
@@ -200,7 +200,7 @@ $godot = '.\tools\godot\Godot_v4.8-stable_win64.exe'
 - 独立 Windows 导出：`game/export_presets.cfg`（file/product version 已升到 1.2.0.0）+ `tools/export.ps1`；模板来源、产物、校验、已知限制和重导步骤见 [export-notes.md](../tools/export-notes.md)。
 - **v1.2.0 Release 验证**（2026-12-19 16:55 +08:00）：
   - 独立 exe 重建：`SheriffLAN.exe` **112,798,432 B**，SHA-256 `837aa67f2d8e33173da732559b1a1cacd1172344215309c59cef724f74a32d79`；release DLL **555,008 B**，SHA-256 `3c5d957d18218b59dc591ee5f2212691484a7cffde52099d334def26446ee120`；FileVersion/ProductVersion `1.2.0.0`；exe+DLL 共 113,353,440 B。
-  - `--headless --quit-after 30` 退出码 0；窗口 UIA 首次检测到 9 页新手教学并点击“跳过”，随后走通“创建房间 → 皇家货物/七张手牌/随机移除 10 张 → 添加 2 电脑 → 开始游戏 → 牌桌（第 1 / 9 轮、牌堆 121 张）”；主菜单/大厅中的新密码框、准备状态与 ScrollContainer 不阻断 UIA。
+  - `--headless --quit-after 30` 退出码 0；窗口 UIA 首次检测到 9 页新手教学并点击“跳过”，随后走通“创建房间 → 皇家货物/七张手牌/随机移除 10 张 → 添加 2 电脑 → 开始游戏 → 牌桌（第 1 / 9 轮、牌堆 121 张）”；主菜单/大厅的新布局（ScrollContainer、密码输入框、准备状态）不阻断 UIA。
   - release GDExtension 已加载（进程模块为 `ndh_native.windows.template_release.x86_64.dll`）；exe 内嵌 PCK，**同目录必须带 release DLL**；
   - release 模板不响应 `--script`，所以独立 exe 的验证走窗口 UIA 与 `--headless --quit-after`；`exclude_filter="tests/*"` 使最终 PCK 不含开发测试。
 - `SheriffLAN.zip` 由 `tools/package.ps1` 重新生成（去掉 `tests/`，含 v1.2 脚本/文档/截图）；独立版 ZIP 由 `dist/standalone_pkg/SheriffLAN-Standalone` 组装；两者与 `SHA256SUMS.txt` 一起附在 v1.2.0 Release（哈希/大小见 Release notes；顶层 `dist/SHA256SUMS.txt`）。发布前已删除导出验证留下的 `tutorial_seen*`/`tips_seen_v1`/`host_session.json`，保证首次启动仍显示新手教学。
