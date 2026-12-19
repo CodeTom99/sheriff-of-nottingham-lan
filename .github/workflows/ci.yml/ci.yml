@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp-rules:
+    name: C++ rules tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run pure rule-engine tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O1 -I native/src native/src/ndh_engine.cpp native/tests/rules_test.cpp -o /tmp/rules_test
+          /tmp/rules_test | tee /tmp/rules_test.log
+          grep -q "failures=0" /tmp/rules_test.log
+
+  windows-headless:
+    name: Windows headless suite (Godot 4.8)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check committed Windows GDExtension DLLs
+        shell: pwsh
+        run: |
+          $paths = @(
+            'game/bin/windows/ndh_native.windows.template_debug.x86_64.dll',
+            'game/bin/windows/ndh_native.windows.template_release.x86_64.dll'
+          )
+          foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path)) { throw "Missing native extension: $path" }
+          }
+      - name: Cache Godot 4.8 editor
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/godot-editor
+          key: godot-4.8-stable-win64-editor-v1
+      - name: Download Godot 4.8 editor
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'godot.zip'
+          $editorDir = Join-Path $env:RUNNER_TEMP 'godot-editor'
+          Invoke-WebRequest -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip' -OutFile $zip
+          New-Item -ItemType Directory -Force -Path $editorDir | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $editorDir -Force
+      - name: Locate Godot executable
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'godot-editor') -Filter 'Godot_v4.8-stable_win64.exe' -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'Godot executable not found after download/extract' }
+          "GODOT_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $exe --version
+      - name: Run headless regression suite
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools/run_headless_tests.ps1 -GodotExe $env:GODOT_EXE
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: headless-test-logs
+          path: ${{ runner.temp }}/sheriff-lan-tests-*
+          if-no-files-found: ignore
+          retention-days: 7
